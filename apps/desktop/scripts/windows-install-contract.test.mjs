@@ -16,6 +16,8 @@ test('NSIS has per-user retained-data defaults with a stable app identity', () =
   assert.equal(config.nsis.allowElevation, false)
   assert.equal(config.nsis.packElevateHelper, false)
   assert.equal(config.nsis.deleteAppDataOnUninstall, false)
+  // Full-download updates don't need the builder's low-density differential archive.
+  assert.equal(config.nsis.differentialPackage, false)
   assert.equal(config.nsis.artifactName, 'AinoBundled-${version}-win-${arch}-nsis.${ext}')
   assert.equal(config.toolsets.nsis, '1.2.1')
   assert.ok(config.appId)

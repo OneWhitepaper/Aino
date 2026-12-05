@@ -251,6 +251,9 @@ module.exports = {
     allowElevation: false,
     packElevateHelper: false,
     deleteAppDataOnUninstall: false,
+    // Full downloads are verified by the updater. Do not trade solid compression
+    // for a differential blockmap we never use; NSIS must map the whole archive.
+    differentialPackage: false,
     artifactName: 'AinoBundled-${version}-win-${arch}-nsis.${ext}',
     // app-update.yml supplies the updater cache identity. Runtime metadata is
     // authenticated by the custom Provider in this independent Windows scope.
