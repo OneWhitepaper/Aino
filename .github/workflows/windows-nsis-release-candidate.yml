@@ -1,0 +1,118 @@
+name: Windows x64 NSIS release candidate (read only)
+
+# Build evidence only. Native installed acceptance is a separate, required receipt.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      commit:
+        required: true
+        type: string
+      claim-tag:
+        required: true
+        type: string
+      claim-object:
+        required: true
+        type: string
+    outputs:
+      artifact-id:
+        value: ${{ jobs.candidate.outputs.artifact-id }}
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.artifact.outputs.artifact-id }}
+    env:
+      NSIS_TAG: ${{ inputs.tag }}
+      NSIS_COMMIT: ${{ inputs.commit }}
+      NSIS_CLAIM_TAG: ${{ inputs.claim-tag }}
+      NSIS_CLAIM_OBJECT: ${{ inputs.claim-object }}
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Isolate candidate state
+        shell: pwsh
+        run: |
+          "HERMES_HOME=$env:RUNNER_TEMP/nsis-hermes-home" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "HERMES_RUNTIME_DIR=$env:RUNNER_TEMP/nsis-hermes-runtime" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Verify native host and exact opted-in claim custody
+        shell: python
+        run: |
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, os.environ['GITHUB_WORKSPACE'])
+          from pm.store import current_target
+          from pm.package import machine_matches_binary
+          from scripts.releases.nsis import admit_build_claim
+          if current_target() != 'win32-x64' or machine_matches_binary(Path(sys.executable), 'win32-x64') is not True:
+              raise SystemExit('NSIS candidates require native Windows x64 Python')
+          admit_build_claim(os.environ['NSIS_TAG'], os.environ['NSIS_COMMIT'],
+                            os.environ['NSIS_CLAIM_TAG'], os.environ['NSIS_CLAIM_OBJECT'])
+      - name: Restore desktop dependency inputs
+        uses: ./.github/actions/desktop-build-cache
+        with:
+          phase: restore
+          source: ${{ github.workspace }}
+          work: ${{ runner.temp }}/nsis-desktop-job
+          cache: ${{ github.workspace }}/.cache/desktop-inputs
+          producer: desktop
+      - name: Prepare and build the complete NSIS payload
+        shell: python
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          import os, subprocess, sys
+          work = os.path.join(os.environ['RUNNER_TEMP'], 'nsis-desktop-job')
+          subprocess.run([sys.executable, 'scripts/bundles/desktop.py',
+                          '--tag', os.environ['NSIS_TAG'], '--release-commit', os.environ['NSIS_COMMIT'],
+                          '--variant', 'bundled', '--windows-nsis', '--prepare-only', '--work', work], check=True)
+          prepared = os.path.join(work, 'prepared.json')
+          subprocess.run([sys.executable, '-m', 'scripts.ci.desktop_commands', prepared], check=True)
+          subprocess.run([sys.executable, 'scripts/bundles/desktop.py', '--prepared', prepared,
+                          '--', '--publish=never'], check=True)
+      - name: Record exact build bytes without native acceptance or publication
+        shell: python
+        run: |
+          import os, subprocess, sys
+          from pathlib import Path
+          root = Path('apps/desktop/release')
+          subprocess.run([sys.executable, '-m', 'scripts.bundles.release_artifacts', 'record',
+                          '--platform', 'windows', '--arch', 'x64', '--format', 'nsis',
+                          '--tag', os.environ['NSIS_TAG'], '--commit', os.environ['NSIS_COMMIT'],
+                          '--archive', os.environ['NSIS_CLAIM_TAG'], '--claim-object', os.environ['NSIS_CLAIM_OBJECT'],
+                          '--root', str(root), '--stamp', str(root / 'win-unpacked/resources/install-stamp.json'),
+                          '--out', str(root / 'metadata-windows-nsis-x64.json')], check=True)
+          subprocess.run([sys.executable, '-m', 'scripts.releases.handoff', 'record',
+                          '--tag', os.environ['NSIS_CLAIM_TAG'], '--commit', os.environ['NSIS_COMMIT'],
+                          '--name', 'win32-nsis-x64', '--format', 'nsis', '--root', str(root),
+                          '--include', 'AinoBundled-*-win-x64-nsis.exe', '--include', 'metadata-windows-nsis-x64.json',
+                          '--out', str(root / 'handoff-win32-nsis-x64.json')], check=True)
+      - name: Retain installer and built receipts for native acceptance
+        id: artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nsis-x64-built-${{ inputs.commit }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            apps/desktop/release/AinoBundled-*-win-x64-nsis.exe
+            apps/desktop/release/metadata-windows-nsis-x64.json
+            apps/desktop/release/handoff-win32-nsis-x64.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

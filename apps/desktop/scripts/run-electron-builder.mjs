@@ -43,6 +43,7 @@ function takeOption(args, name) {
 /** @param {string[]} args @param {import('./prepared-packaging.mjs').PreparedPackaging} inputs @returns {void} */
 export function validatePreparedBuilderArgs(args, inputs) {
   const requested = sourceFormats(args)
+  validateNsisSelection(inputs.target, requested)
   if (requested.some(format => format !== 'dir' && !inputs.formats.includes(format))) {
     throw preparationRequired(`Package formats were not prepared: ${requested.join(', ')}`)
   }
@@ -81,7 +82,9 @@ function toolsetArguments(inputs) {
   // Upstream tool archives contain CommonJS .js entrypoints and must not inherit
   // the desktop application's type:module after relocation into build resources.
   fs.writeFileSync(path.join(tools, 'package.json'), '{"type":"commonjs"}\n')
-  return Object.entries(inputs.toolsets).map(([name, directory]) => {
+  // v27's unified NSIS bundle supplies its plugins through toolsets.nsis. The
+  // nested resources tree has its own receipt, but no separate builder option.
+  return Object.entries(inputs.toolsets).filter(([name]) => name !== 'nsisResources').map(([name, directory]) => {
     const destination = path.join(tools, name)
     fs.rmSync(destination, { recursive: true, force: true })
     fs.cpSync(directory, destination, { recursive: true, verbatimSymlinks: true })
@@ -101,6 +104,9 @@ function runSourceBuilds(args, nativeDeps, spawn) {
   const platform = selectedPlatform(args)
   const requested = [...new Set(args.filter(arg => architectures.includes(arg)))]
   if (requested.includes('--universal')) throw new Error('No prepared universal native payload; use --x64 --arm64 for separate packages')
+  for (const flag of requested.length ? requested : [`--${process.arch}`]) {
+    validateNsisSelection(`${platform}-${flag.slice(2)}`, sourceFormats(args))
+  }
   if (nativeDeps && requested.length > 1) throw new Error('--native-deps selects one architecture, not multiple source targets')
   const env = { ...process.env, NODE_OPTIONS: builderNodeOptions() }
   for (const flag of requested.length ? requested : [`--${process.arch}`]) {
@@ -144,6 +150,10 @@ export function runElectronBuilder(args, { spawn = spawnSync } = {}) {
   const prepackaged = takeOption(args, '--prepackaged')
   if (prepackaged && !manifest) throw preparationRequired('--prepackaged requires --prepared')
   if (validateOnly && !manifest) throw preparationRequired('--validate-only requires --prepared')
+  if (sourceFormats(args).includes('nsis') && (process.env.HERMES_DESKTOP_VARIANT !== 'bundled'
+      || process.env._HERMES_CHANNEL_REQUEST_JSON)) {
+    throw preparationRequired('Windows NSIS requires bundled packaging without a native update channel')
+  }
   if (sourceFormats(args).includes('msix')) requireMsixPublisher()
   if (!manifest) return runSourceBuilds(args, nativeDeps, spawn)
   const platform = selectedPlatform(args)
@@ -178,6 +188,7 @@ export function runElectronBuilder(args, { spawn = spawnSync } = {}) {
   const result = spawn(process.execPath, [...preloads, path.join(builder, bin), ...args,
     ...(prepackaged ? ['--prepackaged', prepackaged] : []),
     '--config', 'electron-builder.config.cjs', '--publish', 'never', `-c.electronDist=${inputs.electron}`,
+    ...nsisPublishArguments(inputs),
     ...toolsetArguments(inputs)], { cwd: app, stdio: 'inherit', env })
   if (result.error) throw result.error
   return result.status ?? 1
@@ -200,10 +211,30 @@ function validatePrepackaged(directory, platform, arch) {
 
 /** @param {string[]} args @returns {string[]} */
 function sourceFormats(args) {
+  if (args.includes('nsis') && args.includes('--dir')) {
+    throw preparationRequired('Windows NSIS cannot be combined with an unpacked target')
+  }
   if (args.includes('--dir')) return ['dir']
-  const formats = args.filter(arg => ['dmg', 'zip', 'msix', 'AppImage', 'deb', 'rpm'].includes(arg))
+  const formats = args.filter(arg => ['dmg', 'zip', 'msix', 'nsis', 'AppImage', 'deb', 'rpm'].includes(arg))
   const platform = selectedPlatform(args)
   return formats.length ? formats : platform === 'darwin' ? ['dmg', 'zip'] : platform === 'win32' ? ['msix'] : ['AppImage']
+}
+
+/** @param {import('./prepared-packaging.mjs').PreparedPackaging} inputs @returns {string[]} */
+function nsisPublishArguments(inputs) {
+  if (!inputs.formats.includes('nsis')) return []
+  const require = createRequire(path.join(app, 'package.json'))
+  const publish = require(path.join(app, 'electron-builder.config.cjs')).nsis.publish
+  // app-update.yml supplies electron-updater's cache identity even though the
+  // custom Provider owns authenticated metadata and never requests latest.yml.
+  return Object.entries(publish).map(([key, value]) => `-c.win.publish.${key}=${value}`)
+}
+
+/** @param {string} target @param {string[]} formats */
+function validateNsisSelection(target, formats) {
+  if (formats.includes('nsis') && (target !== 'win32-x64' || formats.length !== 1)) {
+    throw preparationRequired('Windows NSIS requires win32-x64 without other package formats')
+  }
 }
 
 if (isMain(import.meta.url)) process.exitCode = runElectronBuilder(process.argv.slice(2))

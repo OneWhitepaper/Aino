@@ -16,6 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { appIdentity, nativeManifestTemplate, storeManifestTemplate } from '../../../scripts/msix-shared.mjs'
+import { readPackagingInputs } from './prepared-packaging.mjs'
 
 
 const require = createRequire(import.meta.url)
@@ -27,7 +28,18 @@ const {
   artifactNamePascal
 } = require('../product-identity.cjs')
 
-export default async function beforeBuild() {
+/** @param {import('app-builder-lib').BeforeBuildContext} [context] */
+export default async function beforeBuild(context) {
+  if (process.env.HERMES_PREPARED_PACKAGING) {
+    const inputs = readPackagingInputs(process.env.HERMES_PREPARED_PACKAGING,
+      path.resolve(import.meta.dirname, '../../..'), process.env.HERMES_PREPARED_TARGET)
+    if (inputs.formats.includes('nsis')) {
+      if (context?.platform?.nodeName !== 'win32' || context.arch !== 'x64') {
+        throw new Error('Windows NSIS beforeBuild requires a win32-x64 builder context')
+      }
+      return false
+    }
+  }
   stageMsixAssets()
   writeMsixExtensions()
   if (store) stageStoreManifest(path.join(import.meta.dirname, '..'), process.env.HERMES_PAYLOAD_TAG)

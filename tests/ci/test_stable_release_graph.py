@@ -91,7 +91,7 @@ def test_release_reuses_whole_ci_and_docker_before_publication():
     for name in ("transitions", "macos-packaged"):
         assert name not in jobs
     assert set(jobs["candidate-manifest"]["needs"]) == \
-        {"admit", *candidate_calls}
+        {"admit", *candidate_calls, "candidates-win32-nsis-x64"}
     for receipt, call, packaged, matrix in (
             ("transitions-darwin-arm64", "candidates-darwin-arm64", "macos-packaged-arm64", "macos"),
             ("transitions-darwin-x64", "candidates-darwin-x64", "macos-packaged-x64", "macos"),
@@ -161,20 +161,20 @@ def test_a_canary_runs_every_stable_job_with_every_lane_and_differs_only_in_publ
     release with every lane runs, except those arms and the other policy's publication job."""
     jobs = workflow("stable-release.yml")["jobs"]
     # The canary app cannot upgrade a stable install; install-e2e tests old stable -> this commit.
-    assert lane_set.CANARY == frozenset(lane_set.NAMES) - {"upgrade", "macos-intel"}
+    assert lane_set.CANARY == frozenset(lane_set.NAMES) - {"upgrade", "macos-intel", "windows-nsis-x64"}
     canary = lane_set.jobs_to_run(lane_set.CANARY, "canary")
     assert set(canary) <= set(jobs)
     upgrade = {job for job, needs in lane_set.JOB_LANES.items() if "upgrade" in needs}
     assert upgrade == {"transitions-darwin-arm64", "transitions-win32",
                        "macos-packaged-arm64", "windows-packaged",
                        "transitions-darwin-x64", "macos-packaged-x64"}
-    stable_all = lane_set.jobs_to_run(lane_set.NAMES, "stable")
+    stable_all = lane_set.jobs_to_run(set(lane_set.NAMES) - {"windows-nsis-x64"}, "stable")
     policy_diff = {job for job, policies in lane_set.POLICY_JOBS.items()
                    if ("canary" in policies) != ("stable" in policies)}
     assert {job for job in canary if canary[job] != stable_all[job]} == policy_diff | upgrade | {"candidates-darwin-x64"}
     # Every other build and test job runs: Termux and diagnostic Linux included, which a default claim
     # leaves out, and install-e2e, which updates released stable tags to the canary commit.
-    assert {job for job, runs in canary.items() if not runs} == {"publish-bundles", "publish-commit", "candidates-darwin-x64"} | upgrade
+    assert {job for job, runs in canary.items() if not runs} == {"publish-bundles", "publish-commit", "candidates-darwin-x64", "candidates-win32-nsis-x64"} | upgrade
     for opted_out in ("candidates-termux", "termux-checks", "candidates-linux-x64", "candidates-linux-arm64"):
         assert canary[opted_out] and not lane_set.jobs_to_run(lane_set.DEFAULT)[opted_out], opted_out
     with pytest.raises(ValueError, match="policy"):

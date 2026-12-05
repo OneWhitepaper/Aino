@@ -513,6 +513,66 @@ def _sequencer_fixture(*versions, manifest_digest, docker_digest="sha256:" + "b"
     return tags, releases, run
 
 
+@pytest.mark.parametrize('dedicated_state', ['running', 'green', 'published'])
+@pytest.mark.parametrize('repair', [False, True])
+def test_shared_reconcile_advances_ordinary_release_without_mutating_nsis(monkeypatch, dedicated_state, repair):
+    from copy import deepcopy
+
+    from scripts.releases import channel_releases, docker, sequencer
+
+    archive = b'{"files":[]}'
+    digest = hashlib.sha256(archive).hexdigest()
+    tags, releases, fixture_run = _sequencer_fixture(
+        '0.21.5', '0.21.6', '0.21.7', manifest_digest=digest,
+        drafts_on_claim_tag=repair, lanes=['docker', 'macos-arm64', 'windows'])
+    # This older fixture reuses index+2 for final objects; avoid its third-claim collision.
+    _object, commit, claim = tags['rc.1-v0.21.7']
+    tags['rc.1-v0.21.7'] = ('9' * 40, commit, claim)
+    tags['v0.21.7'][2]['claimTagObject'] = '9' * 40
+    for version in ('0.21.5', '0.21.7'):
+        tags[f'rc.1-v{version}'][2]['lanes'] = ['windows-nsis-x64']
+        tags[f'v{version}'][2]['dockerManifestDigest'] = None
+    if dedicated_state == 'running':
+        del tags['v0.21.5']
+        releases[0]['tag_name'] = 'rc.1-v0.21.5'
+    if dedicated_state == 'published':
+        releases[0].update(tag_name='v0.21.5', draft=False, published_at='2026-12-05T00:00:00Z')
+    releases[2].update(tag_name='v0.21.7', draft=False, published_at='2026-12-05T00:00:00Z')
+    untouched_tags = deepcopy({name: row for name, row in tags.items() if '0.21.6' not in name})
+    untouched_releases = deepcopy([releases[0], releases[2]])
+    head, alias, events = ['0.21.4'], [None], []
+
+    def run(argv):
+        if argv[:4] == ['gh', 'api', '--paginate', '--slurp'] and '/actions/workflows/' in argv[-1]:
+            return json.dumps([{'workflow_runs': [{
+                'id': 555, 'run_attempt': 1, 'status': 'completed', 'conclusion': 'failure',
+                'head_branch': 'rc.1-v0.21.5', 'head_sha': 'a' * 40,
+            }]}])
+        return fixture_run(argv)
+
+    def advance(_env, record, _root):
+        events.append(('desktop', record['version']))
+        head[0] = record['version']
+
+    def promote(claim_tag, manifest_digest, tag):
+        events.append(('docker', tag))
+        alias[0] = manifest_digest
+
+    monkeypatch.setattr(channel_releases, 'stable_head_version', lambda _env: head[0])
+    monkeypatch.setattr(channel_releases, 'advance_stable', advance)
+    monkeypatch.setattr(docker, 'stable_alias_digest', lambda: alias[0])
+    monkeypatch.setattr(docker, 'promote_stable', promote)
+    steps = sequencer.reconcile(
+        {'GITHUB_REPOSITORY': 'example/project', 'REQUESTED_VERSION': '0.21.6'},
+        run=run, read_archive=lambda _key: archive)
+    expected = [{'advance': '0.21.6'}] if repair else [{'flip': '0.21.6'}, {'advance': '0.21.6'}]
+    assert steps == expected
+    assert head == ['0.21.6'] and events == [('desktop', '0.21.6'), ('docker', 'v0.21.6')]
+    assert releases[1]['draft'] is False and releases[1]['tag_name'] == 'v0.21.6'
+    assert {name: row for name, row in tags.items() if '0.21.6' not in name} == untouched_tags
+    assert [releases[0], releases[2]] == untouched_releases
+
+
 def test_reconcile_discovers_custody_flips_then_advances_oldest_first():
     from scripts.releases.sequencer import reconcile
 

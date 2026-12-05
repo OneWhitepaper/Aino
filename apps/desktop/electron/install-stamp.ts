@@ -83,6 +83,8 @@ export interface InstallStamp {
   distribution: string | null
   /** Who applies the next update. Required in every stamp. */
   updateMechanism: 'self' | 'app-installer' | 'electron-updater' | 'external' | 'microsoft-store'
+  /** Explicit Windows EXE installation; absent for MSIX, ZIP and legacy artifacts. */
+  windowsInstaller?: 'nsis'
   baseVersion: string | null
   displayVersion: string | null
   distance: number | null

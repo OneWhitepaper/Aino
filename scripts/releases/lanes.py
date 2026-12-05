@@ -43,6 +43,7 @@ LANES = (
     Lane("termux-checks", True, "Termux verification (runs only with termux)"),
     Lane("smoke", True, "native install + chat smoke of each built desktop package"),
     Lane("upgrade", True, "signed-package upgrade acceptance (OLD to NEW) of each built desktop package"),
+    Lane("windows-nsis-x64", False, "opt-in stable Windows x64 NSIS; separate acceptance and update scope"),
 )
 NAMES = tuple(lane.name for lane in LANES)
 DEFAULT = frozenset(lane.name for lane in LANES if lane.default)
@@ -54,7 +55,7 @@ DEFAULT = frozenset(lane.name for lane in LANES if lane.default)
 # Beyond that a canary differs from a stable release only in policy (POLICY_JOBS). CANARY is the
 # base a canary claim starts from; --only/--with/--without narrow or widen it exactly as they do
 # DEFAULT for a stable claim.
-CANARY = frozenset(NAMES) - {"upgrade", "macos-intel"}
+CANARY = frozenset(NAMES) - {"upgrade", "macos-intel", "windows-nsis-x64"}
 # A commit build runs only the bundle and smoke lanes (no shared CI/Docker/Nix/E2E/Store/upgrade
 # suites). Those shared suites run reusable workflows on the default branch whose cache-save gates
 # assume trusted branch commits, and a commit build publishes to no channel, feed, GitHub release,
@@ -66,7 +67,7 @@ COMMIT = DEFAULT - COMMIT_REFUSED
 
 DESKTOP = ("windows", "macos-arm64", "macos-intel")
 WINDOWS = ("windows", "windows-store")
-BUNDLES = (*DESKTOP, "windows-store", "termux")
+BUNDLES = (*DESKTOP, "windows-store", "termux", "windows-nsis-x64")
 # The protected desktop channel, the update feeds and the Termux index move only for a release that
 # built every desktop package the channel serves. A partial set still stages, verifies and (for
 # Windows) submits its packages, but leaves the channels on the previous release.
@@ -90,6 +91,7 @@ JOB_LANES: dict[str, frozenset[str]] = {name: frozenset(needs) for name, needs i
     "bootstrap-version": ("bootstrap-version",),
     "candidates-darwin-arm64": ("macos-arm64",),
     "candidates-darwin-x64": ("macos-intel",),
+    "candidates-win32-nsis-x64": ("windows-nsis-x64",),
     "candidates-win32-arm64": ("windows-build",),
     "candidates-win32-x64": ("windows-build",),
     "candidates-win32-bundle": ("windows-build",),
@@ -135,12 +137,12 @@ POLICY_JOBS: dict[str, frozenset[str]] = {
 # runs only COMMIT_ALLOWED (bundles + smoke) so untrusted branch commits never enter shared CI/
 # Docker/Nix/E2E/Store/upgrade workflows.
 POLICY_BASE = {"stable": DEFAULT, "canary": CANARY, "commit": COMMIT}
-POLICY_REFUSED = {"stable": frozenset(), "canary": frozenset({"upgrade"}), "commit": COMMIT_REFUSED}
+POLICY_REFUSED = {"stable": frozenset(), "canary": frozenset({"upgrade", "windows-nsis-x64"}), "commit": COMMIT_REFUSED}
 
 # Candidate handoff group and manifest target, each with the lane that builds it.
-HANDOFF_LANE = {"win32-x64": "windows-build", "win32-arm64": "windows-build", "windows-universal": "windows-build",
+HANDOFF_LANE = {"win32-nsis-x64": "windows-nsis-x64", "win32-x64": "windows-build", "win32-arm64": "windows-build", "windows-universal": "windows-build",
                 "darwin-arm64": "macos-arm64", "darwin-x64": "macos-intel", "termux": "termux"}
-TARGET_LANE = {"windows/x64": "windows", "windows/arm64": "windows", "macos/arm64": "macos-arm64",
+TARGET_LANE = {"windows/nsis/x64": "windows-nsis-x64", "windows/x64": "windows", "windows/arm64": "windows", "macos/arm64": "macos-arm64",
                "macos/x64": "macos-intel", "termux/aarch64": "termux"}
 LEFT_OUT = {
     "docker": "the Docker image keeps its previous stable tag",
@@ -172,6 +174,8 @@ def require_allowed(lanes: Iterable[str], policy: str) -> None:
     refused = lanes & POLICY_REFUSED[policy]
     if refused:
         raise ValueError(f"a {policy} claim cannot run {', '.join(sorted(refused))}")
+    if "windows-nsis-x64" in lanes and lanes & (set(BUNDLES) | {"docker"}) - {"windows-nsis-x64"}:
+        raise ValueError("NSIS claims require a separate production scope; select no other build lane")
     # A commit build's only output is the page of the bundles it built.
     if policy == "commit" and not has_bundles(lanes):
         raise ValueError("a commit claim must build at least one bundle")
@@ -222,6 +226,7 @@ def jobs_to_run(lanes: Iterable[str], policy: str = "stable") -> dict[str, bool]
         raise ValueError(f"unknown release policy {policy!r}")
     on = effective(frozenset(lanes) - POLICY_REFUSED[policy])
     return {job: needs <= on and policy in POLICY_JOBS.get(job, frozenset({policy}))
+            and not ("windows-nsis-x64" in on and job == "publish-bundles")
             for job, needs in JOB_LANES.items()}
 
 
@@ -288,6 +293,7 @@ def claim_lanes(metadata: Mapping) -> frozenset[str]:
             raise ValueError("Stable claim metadata is invalid") from error
         if "lanesRevision" not in metadata and "windows" in known:
             known |= {"windows-store"}
+        require_allowed(known, "stable")
         return known
     if any(not isinstance(metadata.get(key), bool)
            for key in ("skipBundles", "skipTests", *(k for k in _LEGACY_OPTIONAL if k in metadata))):

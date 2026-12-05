@@ -45,6 +45,8 @@ def build_environment(prepared: PreparedDesktop, variant: str, inherited: Mappin
 def identity_environment(request: BuildRequest, variant: str, inherited: Mapping[str, str]) -> dict[str, str]:
     """One build-only bridge shared by dependency workers, stamp and packagers."""
     request.validate_channel()
+    if request.windows_nsis and variant != "bundled":
+        raise ValueError("Windows NSIS requires the bundled variant")
     if request.channel_request is not None and variant != "bundled":
         raise ValueError("channel builds currently support only the bundled variant")
     env = dict(inherited)
@@ -105,6 +107,8 @@ def select_variant(prepared: PreparedDesktop, variant: str | None) -> str:
 
     request = prepared.request
     variant = variant or request.variant
+    if request.windows_nsis and variant != "bundled":
+        raise ValueError("Windows NSIS requires the prepared bundled variant")
     if variant != request.variant and not (
         {variant, request.variant} == {"bundled", "store"} and request.tag
         and channel_for_tag(request.tag) in ("stable", "canary")

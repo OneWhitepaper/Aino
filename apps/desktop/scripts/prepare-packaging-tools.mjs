@@ -66,6 +66,33 @@ export function markIconsToolsetCommonJS(out) {
   fs.writeFileSync(path.join(out, 'icons', 'package.json'), '{"type":"commonjs"}\n')
 }
 
+/** @typedef {import('app-builder-lib').ToolsetConfig['nsis']} NsisSelection */
+/** @typedef {{
+ * getMakeNsisPath: (selection: NsisSelection, resourcesDir: string) => Promise<{ path: string }>,
+ * getNsisPluginsPath: (selection: NsisSelection, resourcesDir: string) => Promise<string>,
+ * }} NsisSupplier */
+
+/**
+ * The locked v27 supplier verifies one unified archive. Preserve its layout so
+ * the custom toolset resolves the same compiler and plugins without acquisition.
+ * @param {{ out: string, selection: NsisSelection, resourcesDir: string }} options
+ * @param {NsisSupplier} supplier
+ * @returns {Promise<{ nsis: string, nsisResources: string }>}
+ */
+export async function prepareNsisTools({ out, selection, resourcesDir }, supplier) {
+  const [compiler, plugins] = await Promise.all([
+    supplier.getMakeNsisPath(selection, resourcesDir), supplier.getNsisPluginsPath(selection, resourcesDir),
+  ])
+  const root = fs.realpathSync(path.dirname(compiler.path))
+  const resources = path.relative(root, fs.realpathSync(plugins))
+  if (!resources || resources.startsWith('..') || path.isAbsolute(resources)) {
+    throw new Error('NSIS preparation requires the pinned unified compiler/resources bundle')
+  }
+  fs.accessSync(compiler.path)
+  const nsis = copyTool(root, path.join(out, 'nsis'))
+  return { nsis, nsisResources: path.join(nsis, resources) }
+}
+
 /**
  * Acquire bytes without signing credentials. Builder modules are loaded only
  * after the explicit cache root has been selected, before their lazy state runs.
@@ -85,8 +112,12 @@ async function preparePackagingTools({ source, out, cache, target = `${process.p
   const config = require(path.join(source, 'apps/desktop/electron-builder.config.cjs'))
   formats ??= process.platform === 'win32' ? ['msix'] : process.platform === 'darwin' ? ['dmg', 'zip'] : ['AppImage']
   if (process.env.CUSTOM_DMGBUILD_PATH) throw new Error('Preparation must select the pinned dmgbuild supplier, not CUSTOM_DMGBUILD_PATH')
-  const supported = process.platform === 'win32' ? ['dir', 'msix', 'zip'] : process.platform === 'darwin' ? ['dir', 'dmg', 'zip'] : ['dir', 'AppImage', 'deb', 'rpm', 'zip']
+  const supported = process.platform === 'win32' ? ['dir', 'msix', 'zip', 'nsis'] : process.platform === 'darwin' ? ['dir', 'dmg', 'zip'] : ['dir', 'AppImage', 'deb', 'rpm', 'zip']
   if (formats.some(format => !supported.includes(format))) throw new Error(`Unsupported prepared package formats: ${formats.join(', ')}`)
+  if (formats.includes('nsis') && (target !== 'win32-x64' || formats.length !== 1
+      || process.env.HERMES_DESKTOP_VARIANT !== 'bundled' || process.env._HERMES_CHANNEL_REQUEST_JSON)) {
+    throw new Error('Windows NSIS requires bundled win32-x64 without other formats or channel packaging')
+  }
   const dmg = formats.includes('dmg') ? prepareDmgbuild({ source, out, cache, binary: dmgbuild }) : null
   const previousCache = process.env.ELECTRON_BUILDER_CACHE
   process.env.ELECTRON_BUILDER_CACHE = path.join(cache, 'builder')
@@ -153,6 +184,10 @@ async function acquirePackagingTools({ source, out, cache, target, formats, buil
   if (formats.some(format => format === 'deb' || format === 'rpm')) {
     const fpm = await load('toolsets/fpm.js')
     toolsets.fpm = copyTool(path.dirname(await fpm.getFpmPath(config.toolsets?.fpm, resourcesDir)), path.join(out, 'fpm'))
+  }
+  if (formats.includes('nsis')) {
+    Object.assign(toolsets, await prepareNsisTools({ out, selection: config.toolsets?.nsis, resourcesDir },
+      await load('toolsets/nsis.js')))
   }
   return publishPackagingInputs({ source, out, target, formats, electron, toolsets, windows, dmgbuild })
 }

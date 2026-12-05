@@ -1,5 +1,97 @@
 # Windows installation and update acceptance
 
+## Windows x64 NSIS implementation — 2026-12-05
+
+The user selected an EXE/NSIS installer with in-app updates while commercial
+Authenticode signing is unavailable, and requested build and automated
+verification first because no Windows 10/11 test machine is available.
+This supersedes the MSIX signing prerequisite for this separate NSIS lane.
+It does not change the existing MSIX or Mac release policy.
+
+The explicit bundled `--windows-nsis` build targets native win32-x64 only.
+Release-shaped installs use electron-updater with a baked Ed25519 public key;
+commit candidates retain `external` updates. Installation is per user, does
+not elevate automatically, and preserves application data on uninstall.
+The EXE remains unsigned in Windows and can trigger an unknown-publisher or
+SmartScreen warning. Old ZIP clients need one manual NSIS installation before
+they can use this updater; verify their account and history during migration.
+
+The NSIS feed is independently scoped to
+`releases/win32/nsis/x64/stable/manifest.json`. Its signed payload is the sole
+runtime descriptor; the client does not consume a separate `latest.yml`.
+It authenticates version, source/claim, native acceptance digest and immutable
+EXE URL, size, SHA256 and SHA512 before download. Cached bytes are also checked.
+Apply requires the displayed target to remain the same and revalidates current
+authorization after final file validation, immediately before native handoff.
+Download/check failures leave the current backend running; handoff failures
+restore it. Background download and installation on ordinary quit are disabled.
+
+`python -m scripts.releases.nsis_sign --help` describes the local signer.
+It requires the exact fetched claim, candidate, actual installer and canonical
+native acceptance receipt before reading an owner-only private key that matches
+the baked trust. Keep that key outside the checkout and back it up securely;
+losing it prevents updates to clients that trust only its public key.
+
+`windows-nsis-candidate.yml` builds the complete offline payload on a disposable
+GitHub Windows x64 host, installs it, compares the installed image and runs the
+existing packaged desktop smoke. It records the real Windows edition and
+elevation. Its receipts explicitly remain candidate-only and cannot authorize
+publication or claim OLD-to-NEW/standard-user/Windows 10/11 acceptance.
+`windows-nsis-release-candidate.yml` separately builds an exact stable claim;
+the `windows-nsis-x64` lane is opt-in and cannot mix with MSIX, Store or Mac.
+
+Implementation and local contracts are distinct from native acceptance. No NSIS
+installer or production NSIS update pointer has been published by this work.
+The native full-payload build/install, actual automatic NEW activation, retained
+Work/Code history, failure recovery and standard-user coverage must be evidenced
+before issuing an accepted receipt or advancing this production feed.
+
+## Windows x64 release preflight — 2026-12-05
+
+The user has now requested a Windows x64 release and online updates. This
+supersedes the earlier source-only publication authorization below, but does not
+waive signing, provenance or native acceptance. The requested scope is Windows
+x64 only; existing macOS assets and update pointers must remain unchanged.
+
+Preflight against `main` source `8cd0a21f7954d81e3f58fc0286728a0367beec66` found:
+
+| Requirement | Observed state / remaining work |
+| --- | --- |
+| Public Windows update feed | `https://cdn.petoi.cn/releases/win32/stable/stable.appinstaller` returned HTTP 404. No Windows feed has been published by this task. |
+| Production signing | The GitHub `release-signing` environment contains no secrets or variables; no usable local Windows production-signing configuration was located. The current Azure Trusted Signing path requires `AZURE_SIGN_ENDPOINT`, `AZURE_SIGN_ACCOUNT`, `AZURE_SIGN_PROFILE`, `AZURE_SIGN_PUBLISHER`, `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`, plus working OIDC authorization. A certificate subject must match the Aino package Publisher. Test certificates are not production credentials. |
+| Windows x64-only production lane | Existing bundle assembly and receipt validation require x64 **and** ARM64; feed promotion also assumes macOS artifacts. Add explicit, receipt-bound platform/architecture scope throughout the existing lane before using it for this request; skipping jobs or weakening one assertion is insufficient. |
+| Release identity | Published `v0.1.6` contains only Mac arm64 artifacts from `e458bb6f27d00d445410fd3d2c0225978148ae82`. Do not move that tag, overwrite Mac files or attribute a newer Windows build to that source. Establish accurate Windows source/version provenance before packaging. |
+| Native acceptance | No complete accepted Windows update lifecycle is available. Revalidate automatic NEW activation and state preservation on real Windows x64 hosts, including standard-user and normal production-certificate trust, before promotion. Contracts on macOS and the failed historical Server run are not substitutes. |
+
+Released Windows v0.1.5 ZIPs are stamped `updateMechanism: external`; publishing
+an App Installer feed cannot make those already-installed clients auto-update.
+Users must save their work, exit the ZIP app and install through the signed
+`.appinstaller` entry point once to register the subscription. Installing only a
+`.msixbundle` does not register it. Verify retained account, original history and
+files during that first migration; subsequent updates must pass the normal
+in-app OLD-to-NEW acceptance flow.
+
+Only after these requirements pass may the immutable, signed Windows artifacts
+be published and verified, followed by the Windows stable pointer and its public
+read-back. No installer, release claim or online update pointer has been changed
+during this preflight. The Mac stable feed returned HTTP 200 and is out of scope.
+
+The historical GitHub artifact used by the migration harness now returns HTTP
+404. Staging may fall back to the same architecture's official v0.1.5 ZIP only
+on artifact HTTP 404/410 or otherwise-valid expired metadata. The fixed release
+commit, byte count, SHA-256, archive safety and desktop/runtime stamp checks still
+apply; authorization, transport and integrity failures do not authorize fallback.
+This repairs an acceptance input, not the product's update lifecycle.
+
+Local macOS verification used Node `24.13.0` and Python `3.11.15`: 33 released-ZIP
+contracts, 84 Electron/updater contracts and 84 Python candidate/App Installer
+contracts passed; three Windows-only Python tests were skipped. The ten new
+fallback cases fail against the base implementation and pass with the fix.
+`scripts/check` passed all 22 checks. These results do not replace locked-toolchain
+or native Windows acceptance on the final signed artifact.
+
+## Historical status — 2026-11-17
+
 Status as of 2026-11-17: public run `43885861128` completed with failed x64 and
 ARM64 native lifecycle jobs. Released-ZIP migration and descriptor-404 recovery
 passed on both hosts, but automatic NEW activation timed out; no complete native

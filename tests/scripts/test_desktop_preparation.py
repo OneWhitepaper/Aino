@@ -50,6 +50,52 @@ def test_windows_zip_request_roundtrip_preserves_format_without_native_update_ch
     assert legacy.identity_digest() != request.identity_digest()
 
 
+def test_windows_nsis_request_binds_format_and_refuses_other_install_shapes(tmp_path):
+    from types import SimpleNamespace
+    from scripts.bundles.desktop_inputs import identity_environment, select_variant
+    from scripts.bundles.desktop_prepare import BuildRequest
+
+    data = dict(source=str(tmp_path), work=str(tmp_path / "work"), cache=str(tmp_path / "cache"),
+                commit="a" * 40, tag="v1.2.3", version="1.2.3", variant="bundled",
+                target="win32-x64", bundle_env={})
+    default = BuildRequest.from_data(data)
+    assert "windows_nsis" not in default.data()
+    request = BuildRequest.from_data({**data, "windows_nsis": True})
+    assert BuildRequest.from_data(request.data()).windows_nsis is True
+    assert request.identity_digest() != default.identity_digest()
+    assert identity_environment(request, "bundled", {})["HERMES_PAYLOAD_TAG"] == "v1.2.3"
+    for changes in ({"windows_zip": True}, {"variant": "store"}, {"variant": "light"},
+                    {"target": "win32-arm64"}, {"target": "darwin-x64"}, {"channel_request": {}}):
+        with pytest.raises(ValueError, match="Windows NSIS"):
+            BuildRequest.from_data({**data, "windows_nsis": True, **changes})
+    with pytest.raises(ValueError, match="Windows NSIS"):
+        select_variant(SimpleNamespace(request=request), "store")
+    with pytest.raises(ValueError, match="Windows NSIS"):
+        identity_environment(request, "store", {})
+
+
+def test_windows_nsis_cli_is_explicit_and_cannot_override_prepared_request(tmp_path):
+    from scripts.bundles import desktop
+
+    result = subprocess.run([sys.executable, desktop.__file__, "--prepared", str(tmp_path / "missing"),
+                             "--windows-nsis"], text=True, capture_output=True, check=False)
+    assert result.returncode != 0
+    assert "--prepared supplies the complete build request" in result.stderr
+
+
+@pytest.mark.platforms("windows", arch="x64")
+def test_windows_nsis_creation_binds_the_native_host_request(tmp_path):
+    from scripts.bundles.desktop_prepare import BuildRequest
+
+    source, commit = _project(tmp_path)
+    request = BuildRequest.create(source, tag=None, commit=commit, variant="bundled",
+                                  work=tmp_path / "work", cache=tmp_path / "cache",
+                                  bundle_env={}, windows_nsis=True)
+    assert request.windows_nsis is True
+    assert request.target == "win32-x64"
+    assert BuildRequest.from_data(request.data()).identity_digest() == request.identity_digest()
+
+
 def test_stable_build_accepts_the_admitted_commit_before_the_final_tag_exists(tmp_path, monkeypatch):
     from scripts.bundles.desktop_inputs import identity_environment
     from scripts.bundles.desktop_prepare import BuildRequest

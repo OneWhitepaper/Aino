@@ -243,6 +243,19 @@ module.exports = {
     extraResources: [{ from: 'scripts/update-relaunch-waiter.ps1', to: 'update-relaunch-waiter.ps1' }],
     ...windowsSigning()
   },
+  // Opt-in through the explicit target; Windows continues to default to MSIX.
+  toolsets: { nsis: '1.2.1' },
+  nsis: {
+    oneClick: true,
+    perMachine: false,
+    allowElevation: false,
+    packElevateHelper: false,
+    deleteAppDataOnUninstall: false,
+    artifactName: 'AinoBundled-${version}-win-${arch}-nsis.${ext}',
+    // app-update.yml supplies the updater cache identity. Runtime metadata is
+    // authenticated by the custom Provider in this independent Windows scope.
+    publish: { provider: 'generic', url: `${publicUrl || 'https://cdn.petoi.cn'}/releases/win32/nsis/x64/stable/`, channel: 'stable' },
+  },
   msix: {
     // A store build uses the Partner Center packaging identity (the Store
     // re-signs + rewrites the publisher on submission); everything else uses

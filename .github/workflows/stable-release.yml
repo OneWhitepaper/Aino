@@ -220,6 +220,20 @@ jobs:
       jobs: darwin-x64
       skip-tests: ${{ !fromJSON(needs.admit.outputs.lanes).smoke }}
 
+  candidates-win32-nsis-x64:
+    name: Build NSIS candidate (native acceptance still required)
+    needs: admit
+    if: >-
+      !cancelled() && needs.admit.result == 'success' && fromJSON(needs.admit.outputs.jobs)['candidates-win32-nsis-x64']
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows-nsis-release-candidate.yml
+    with:
+      tag: ${{ needs.admit.outputs.tag }}
+      commit: ${{ needs.admit.outputs.commit }}
+      claim-tag: ${{ needs.admit.outputs.claim-tag }}
+      claim-object: ${{ needs.admit.outputs.claim-object }}
+
   candidates-win32-arm64:
     name: Build signed release candidates (win32-arm64)
     needs: admit
@@ -480,7 +494,7 @@ jobs:
     # smoke fails this job's RELEASE_NEEDS check and stages no manifest.
     if: always() && fromJSON(needs.admit.outputs.jobs)['candidate-manifest']
     needs: [admit, candidates-darwin-arm64, candidates-darwin-x64, candidates-win32-arm64,
-            candidates-win32-x64, candidates-win32-bundle, candidates-termux]
+            candidates-win32-x64, candidates-win32-bundle, candidates-termux, candidates-win32-nsis-x64]
     runs-on: ubuntu-latest
     environment: release-signing
     timeout-minutes: 90
@@ -608,7 +622,7 @@ jobs:
     if: always()
     needs: [admit, ci, docker, nix, pm-bundle, termux-checks, windows-live, install-e2e,
             candidates-darwin-arm64, candidates-darwin-x64, candidates-win32-arm64,
-            candidates-win32-x64, candidates-win32-bundle, candidates-termux,
+            candidates-win32-x64, candidates-win32-bundle, candidates-termux, candidates-win32-nsis-x64,
             candidate-manifest, transitions-darwin-arm64, transitions-darwin-x64,
             transitions-win32, windows-packaged, macos-packaged-arm64, macos-packaged-x64,
             bootstrap-version]
@@ -620,7 +634,7 @@ jobs:
       - uses: ./.github/actions/setup-pm
         with:
           cache-python: false
-      - run: python -m scripts.releases.stable gate admit ci docker nix pm-bundle termux-checks windows-live install-e2e candidates-darwin-arm64 candidates-darwin-x64 candidates-win32-arm64 candidates-win32-x64 candidates-win32-bundle candidates-termux candidate-manifest transitions-darwin-arm64 transitions-darwin-x64 transitions-win32 windows-packaged macos-packaged-arm64 macos-packaged-x64 bootstrap-version
+      - run: python -m scripts.releases.stable gate admit ci docker nix pm-bundle termux-checks windows-live install-e2e candidates-darwin-arm64 candidates-darwin-x64 candidates-win32-arm64 candidates-win32-x64 candidates-win32-bundle candidates-termux candidates-win32-nsis-x64 candidate-manifest transitions-darwin-arm64 transitions-darwin-x64 transitions-win32 windows-packaged macos-packaged-arm64 macos-packaged-x64 bootstrap-version
         env:
           RELEASE_NEEDS: ${{ toJSON(needs) }}
           LANES: ${{ needs.admit.outputs.lanes }}

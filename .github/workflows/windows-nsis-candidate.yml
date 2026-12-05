@@ -1,0 +1,120 @@
+name: Windows x64 offline NSIS feasibility
+
+# Commit-only build/install evidence. Never a signed release or update acceptance.
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/windows-x64-release-20261205]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-nsis-feasibility-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    if: >-
+      github.repository == 'OneWhitepaper/Aino' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/windows-x64-release-20261205'
+    runs-on: windows-latest
+    timeout-minutes: 360
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Isolate user state and record the actual hosted OS and elevation
+        shell: pwsh
+        run: |
+          "HERMES_HOME=$env:RUNNER_TEMP/nsis-feasibility-home" | Add-Content -LiteralPath $env:GITHUB_ENV
+          "HERMES_RUNTIME_DIR=$env:RUNNER_TEMP/nsis-feasibility-runtime" | Add-Content -LiteralPath $env:GITHUB_ENV
+          $private = Join-Path $env:RUNNER_TEMP 'aino-nsis-candidate/private'
+          New-Item -ItemType Directory -Path $private -Force | Out-Null
+          $os = Get-CimInstance Win32_OperatingSystem
+          $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+            [Security.Principal.WindowsBuiltInRole]::Administrator)
+          @{ caption=$os.Caption; version=$os.Version; productType=[int]$os.ProductType;
+            elevated=$elevated; architecture='x64' } | ConvertTo-Json |
+            Set-Content -Encoding UTF8 -LiteralPath (Join-Path $private 'host.json')
+
+      - name: Set up the complete locked PM toolchain without shared cache writes
+        id: pm
+        uses: ./.github/actions/setup-pm
+        with:
+          toolchain: all
+          test-environment: 'true'
+          extras: '[]'
+          archive-inputs: 'false'
+          cache: 'false'
+          cache-python: 'false'
+          cache-node: 'false'
+          save-tools-cache: 'false'
+          save-python-cache: 'false'
+          save-node-cache: 'false'
+
+      - name: Verify candidate driver contracts
+        shell: bash
+        env:
+          HERMES_PYTHON: ${{ steps.pm.outputs.python-path }}
+        run: bash scripts/run_tests.sh tests/scripts/test_release_nsis_candidate.py
+
+      - name: Prepare the existing packaged desktop smoke harness
+        shell: pwsh
+        run: |
+          just js-install-tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tokens = $null
+          $errors = $null
+          [Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $env:GITHUB_WORKSPACE 'tests/install/e2e-assets/windows-nsis-smoke.ps1'),
+            [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { throw 'NSIS smoke PowerShell syntax is invalid' }
+
+      - name: Build the complete offline x64 NSIS EXE at the exact workflow SHA
+        id: build
+        shell: pwsh
+        run: |
+          python -m scripts.releases.nsis_candidate build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install the full offline EXE and launch the actual packaged desktop
+        shell: pwsh
+        run: |
+          & tests/install/e2e-assets/windows-nsis-smoke.ps1 -Commit $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Project only safe feasibility facts
+        id: receipts
+        if: always() && steps.pm.outcome == 'success'
+        shell: pwsh
+        run: |
+          python -m scripts.releases.nsis_candidate collect
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Retain the candidate EXE for inspection
+        if: always() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-nsis-x64-inspection-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.build.outputs.installer }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+      - name: Retain only curated build and smoke receipts
+        if: always() && steps.receipts.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-nsis-x64-feasibility-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/aino-nsis-candidate/public/build.json
+            ${{ runner.temp }}/aino-nsis-candidate/public/candidate.json
+          if-no-files-found: error
+          retention-days: 3

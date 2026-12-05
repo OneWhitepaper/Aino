@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 
 from scripts.releases import lanes as lane_set
+from scripts.releases.nsis import shared_records
 from scripts.releases.progress import error as log_error, group, log, logged_run, notice
 from scripts.releases.versioning import (
     marker_ref, outstanding_attempts, parse_attempt_ref, parse_marker_ref,
@@ -473,7 +474,7 @@ def reconcile(env: dict, *, run=output, read_head=None, advance_head=None,
     # nothing records it before the publication pass hashes it.
     read_archive = read_archive or channel_releases.read_archive_bytes
     with group("Discover stable claims"):
-        records = discover(repository, run)
+        records = shared_records(discover(repository, run), requested_version=requested)
     retries = retry_due(records)
     if retries:
         for retry in retries:
@@ -512,10 +513,11 @@ def reconcile(env: dict, *, run=output, read_head=None, advance_head=None,
                                              run=run)
     if any(record["needs_retarget"] for record in records):
         with group("Rediscover after repair"):
-            records = discover(repository, run)
+            records = shared_records(discover(repository, run), requested_version=requested)
 
     read_head = read_head or (lambda: channel_head(
-        channel_releases.stable_head_version(env), discover(repository, run),
+        channel_releases.stable_head_version(env),
+        shared_records(discover(repository, run), requested_version=requested),
         docker.stable_alias_digest()))
     with group("Read the stable channel head"):
         head = read_head()
@@ -574,7 +576,8 @@ def reconcile(env: dict, *, run=output, read_head=None, advance_head=None,
             notice(f"Stable channels advanced to {record['version']}", title="Stable sequencer")
 
     with group("Verify"):
-        final = {record["version"]: record for record in discover(repository, run)}
+        final = {record["version"]: record for record in
+                 shared_records(discover(repository, run), requested_version=requested)}
     for step in steps:
         if "flip" in step and final[step["flip"]]["state"] != "published":
             raise ValueError(f"Stable release {step['flip']} did not publish")

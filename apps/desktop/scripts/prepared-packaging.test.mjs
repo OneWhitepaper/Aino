@@ -2,15 +2,17 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, test } from 'vitest'
+import { afterEach, test, vi } from 'vitest'
 import * as prepared from './prepared-packaging.mjs'
 import { validatePreparedBuilderArgs } from './run-electron-builder.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import http from 'node:http'
+import { Platform } from 'app-builder-lib'
 
 /** @type {string[]} */
 const roots = []
 afterEach(() => roots.splice(0).forEach(root => fs.rmSync(root, { recursive: true, force: true })))
+afterEach(() => vi.unstubAllEnvs())
 
 /** @returns {{ source: string, out: string, electron: string, sevenZip: string, icons: string }} */
 function fixture() {
@@ -101,4 +103,50 @@ test('packaged formats still require the archive and icon tools', async () => {
     ...inputs, target: 'linux-x64', formats: ['AppImage'], toolsets: { sevenZip: inputs.sevenZip },
   })
   assert.throws(() => prepared.readPackagingInputs(manifest, inputs.source, 'linux-x64'), /archive or icon tool/)
+})
+
+test('NSIS consumes both receipted compiler and resources and refuses incomplete or altered tools', async () => {
+  const inputs = fixture()
+  const nsis = path.join(inputs.out, 'nsis')
+  const nsisResources = path.join(nsis, 'plugins')
+  const dotnetRoot = path.join(inputs.out, 'dotnet')
+  const winCodeSign = path.join(inputs.out, 'winCodeSign')
+  for (const dir of [nsisResources, dotnetRoot, winCodeSign]) fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(nsis, 'makensis.cmd'), 'compiler')
+  const plugin = path.join(nsisResources, 'plugin.dll')
+  fs.writeFileSync(plugin, 'pinned resource')
+  const toolsets = { sevenZip: inputs.sevenZip, icons: inputs.icons, winCodeSign, nsis, nsisResources }
+  const windows = { makeappx: path.join(winCodeSign, 'makeappx.exe'), signtool: path.join(winCodeSign, 'signtool.exe'), dotnetRoot }
+  const publish = (changes = {}) => prepared.publishPackagingInputs({ ...inputs,
+    target: 'win32-x64', formats: ['nsis'], toolsets, windows, ...changes })
+  for (const missing of ['nsis', 'nsisResources']) {
+    const partial = { ...toolsets }; delete partial[missing]
+    const manifest = await publish({ toolsets: partial })
+    assert.throws(() => prepared.readPackagingInputs(manifest, inputs.source, 'win32-x64'), /NSIS/)
+  }
+  for (const changes of [{ target: 'win32-arm64' }, { formats: ['nsis', 'zip'] }, { formats: ['nsis', 'msix'] }]) {
+    const manifest = await publish(changes)
+    assert.throws(() => prepared.readPackagingInputs(manifest, inputs.source, changes.target || 'win32-x64'), /NSIS/)
+  }
+  const manifest = await publish()
+  const admitted = prepared.readPackagingInputs(manifest, inputs.source, 'win32-x64')
+  validatePreparedBuilderArgs(['--win', 'nsis', '--x64'], admitted)
+  assert.throws(() => validatePreparedBuilderArgs(['--win', 'zip'], admitted), /not prepared/)
+  // beforeBuild has no target list in the locked builder API; the existing
+  // prepared selection carries the admitted format through that hook.
+  const hookManifest = await prepared.publishPackagingInputs({ ...inputs,
+    source: path.resolve(import.meta.dirname, '../../..'), target: 'win32-x64', formats: ['nsis'], toolsets, windows })
+  vi.stubEnv('HERMES_PREPARED_PACKAGING', hookManifest)
+  vi.stubEnv('HERMES_PREPARED_TARGET', 'win32-x64')
+  vi.stubEnv('HERMES_DESKTOP_VARIANT', 'bundled')
+  vi.stubEnv('HERMES_PAYLOAD_TAG', 'v1.2.3')
+  vi.stubEnv('AZURE_SIGN_PUBLISHER', '')
+  const { default: beforeBuild } = await import('./before-build.mjs')
+  const context = { platform: Platform.WINDOWS, arch: 'x64' }
+  await assert.rejects(beforeBuild({ platform: 'win32', arch: 'x64' }), /NSIS.*context/)
+  await assert.rejects(beforeBuild({ platform: Platform.WINDOWS, arch: 'arm64' }), /NSIS.*context/)
+  assert.equal(await beforeBuild(context), false)
+  fs.writeFileSync(plugin, 'tampered resource')
+  assert.throws(() => prepared.readPackagingInputs(hookManifest, path.resolve(import.meta.dirname, '../../..'), 'win32-x64'), /changed packaging input/)
+  await assert.rejects(beforeBuild(context), /changed packaging input/)
 })

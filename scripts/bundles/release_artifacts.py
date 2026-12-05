@@ -192,10 +192,23 @@ def _record_termux(root: Path, tag: str, commit: str, *, legacy_commit_build: bo
 
 def record(platform: str, arch: str, root: Path, tag: str, commit: str, out: Path,
            *, channel_request: dict | None = None, executable_version_probe=None,
-           legacy_commit_build: bool = False) -> None:
+           legacy_commit_build: bool = False, package_format: str | None = None,
+           archive: str | None = None, claim_object: str | None = None,
+           stamp_file: Path | None = None, authenticode_probe=None) -> None:
     """Read identities from the built packages, never from the workflow matrix."""
     from hermes_cli.update_channel import is_commit_tag, tag_core
 
+    if package_format is not None:
+        from scripts.releases.nsis import record_build
+
+        if (package_format != "nsis" or platform != "windows" or arch != "x64"
+                or channel_request is not None or legacy_commit_build):
+            raise ValueError("NSIS build recording requires separate stable Windows x64 provenance")
+        row = record_build(root, tag, commit, archive, claim_object, stamp_file,
+                           authenticode_probe=authenticode_probe)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(row, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        return
     if legacy_commit_build and (channel_request is not None or not is_commit_tag(tag)):
         raise ValueError("Legacy commit build mode is only allowed for commit claims")
     row: dict = {"platform": platform, "arch": arch, "tag": tag, "commit": commit}
@@ -294,7 +307,7 @@ ALL_HANDOFFS = ("win32-x64", "win32-arm64", "darwin-x64", "darwin-arm64", "termu
 
 def assemble(root: Path, tag: str, commit: str, public_base: str, out: Path,
              *, smoke_results: dict, release_epoch: int, archive: str,
-             lanes: Iterable[str]) -> dict:
+             lanes: Iterable[str], claim_object: str | None = None) -> dict:
     """Bind the native metadata to files already staged by their build jobs.
 
     `tag` stays the plain payload identity; `archive` is the attempt ref the
@@ -306,6 +319,16 @@ def assemble(root: Path, tag: str, commit: str, public_base: str, out: Path,
     from scripts.releases.r2 import put, staging_key_for
 
     lanes = frozenset(lanes)
+    if "windows-nsis-x64" in lanes:
+        from scripts.releases.nsis import assemble_candidate
+
+        lane_set.require_allowed(lanes, "stable")
+        result = assemble_candidate(root, tag, commit, public_base, release_epoch, archive)
+        if result["claimObject"] != claim_object:
+            raise ValueError("NSIS candidate claim object differs from admission")
+        out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        put(tag=archive, key="release-candidates.json", file=out, immutable=True)
+        return result
     expected = lane_set.handoffs(lanes, ALL_HANDOFFS)
     if not expected:
         raise ValueError("Invalid candidate handoff set: the lanes built no package")
@@ -365,7 +388,7 @@ def assemble(root: Path, tag: str, commit: str, public_base: str, out: Path,
 
 
 # Package payloads: receipt-bound by sha256, never needed on disk to write feeds.
-PACKAGE_SUFFIXES = (".dmg", ".zip", ".blockmap", ".msix", ".msixbundle", ".deb")
+PACKAGE_SUFFIXES = (".exe", ".dmg", ".zip", ".blockmap", ".msix", ".msixbundle", ".deb")
 
 
 def materialize(manifest: dict, root: Path, *, public_base: str, store_only: bool = False,
@@ -417,6 +440,10 @@ def publish(manifest: dict, root: Path, public_base: str) -> None:
     """Verify versioned uploads and stage APT content-addressed files, not indexes."""
     from scripts.releases.r2 import put
 
+    from scripts.releases.nsis import is_nsis
+
+    if is_nsis(manifest):
+        raise ValueError("NSIS requires its dedicated accepted-receipt publisher")
     channel = release_channel(manifest["tag"])
     materialize(manifest, root, public_base=public_base)
     windows = [row for row in manifest["packages"] if row["platform"] == "windows"]
@@ -483,6 +510,10 @@ def promote(manifest: dict, root: Path, public_base: str) -> None:
     merged macOS feed and the Termux APT indexes. ``release_channel`` picks stable or canary."""
     from scripts.releases.r2 import finalize
 
+    from scripts.releases.nsis import is_nsis
+
+    if is_nsis(manifest):
+        raise ValueError("NSIS requires its dedicated accepted-receipt publisher")
     channel = release_channel(manifest["tag"])
     # Feeds need the per-arch feed legs and APT indexes, not the packages: those are
     # bound by the accepted candidate's sha256 receipts.
@@ -550,6 +581,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("command", choices=["record", "publish", "promote", "materialize", "appinstaller", "publish-appinstaller"])
     parser.add_argument("--platform", choices=["windows", "macos", "termux"])
     parser.add_argument("--arch")
+    parser.add_argument("--format", choices=["nsis"], dest="package_format")
+    parser.add_argument("--claim-object")
+    parser.add_argument("--stamp", type=Path, dest="stamp_file")
     parser.add_argument("--channel-request", type=Path)
     parser.add_argument("--update-policy", choices=["automatic", "pinned"], default="automatic")
     parser.add_argument("--root", type=Path, required=True)
@@ -585,7 +619,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "record":
         request = json.loads(args.channel_request.read_text(encoding="utf-8-sig")) if args.channel_request else None
         record(args.platform, args.arch, args.root, args.tag, args.commit, args.out,
-               channel_request=request, legacy_commit_build=args.legacy_commit_build)
+               channel_request=request, legacy_commit_build=args.legacy_commit_build,
+               package_format=args.package_format, archive=args.archive, claim_object=args.claim_object,
+               stamp_file=args.stamp_file)
     else:
         if not args.archive:
             parser.error(f"{args.command} requires the admitted --archive ref")
