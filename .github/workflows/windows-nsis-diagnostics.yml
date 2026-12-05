@@ -1,0 +1,103 @@
+name: Windows NSIS candidate inventory diagnosis
+
+on:
+  push:
+    branches: [codex/windows-x64-nsis-diagnostics-20261206]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'OneWhitepaper/Aino' && github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 70
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+
+      - name: Download the immutable EXE from the failed feasibility run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          repository: OneWhitepaper/Aino
+          github-token: ${{ github.token }}
+          run-id: 47537805506
+          artifact-ids: 15943495329
+          merge-multiple: true
+          path: ${{ runner.temp }}/aino-nsis-diagnosis-input
+
+      - name: Extract and compare the exact candidate on native Windows x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'aino-nsis-diagnosis-input/AinoBundled-0.0.0-win-x64-nsis.exe'
+          if ((Get-Item -LiteralPath $exe).Length -ne 1899343884 -or
+              (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine 'fecea45783bd6daf4cc41e96563afbb2b6db76fde10c311c157428d65e85d161') {
+            throw 'Exact commit candidate hash and size required'
+          }
+          $env:NSIS_REFERENCE_IMAGE = Join-Path $env:RUNNER_TEMP 'ai-ref'
+          $env:NSIS_INSTALLED_IMAGE = Join-Path $env:RUNNER_TEMP 'aino-nsis-candidate/smoke/install'
+          $scratch = Join-Path $env:RUNNER_TEMP 'ai-archive'
+          New-Item -ItemType Directory -Path $scratch, $env:NSIS_REFERENCE_IMAGE | Out-Null
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+          if (-not (Test-Path -LiteralPath $sevenZip -PathType Leaf)) { throw 'Hosted 7-Zip missing' }
+          & $sevenZip x -y -bd -tNsis "-o$scratch" $exe '$PLUGINSDIR/app-64.7z'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract the embedded 7z member' }
+          $archive = Join-Path $scratch '$PLUGINSDIR/app-64.7z'
+          & $sevenZip x -y -bd "-o$env:NSIS_REFERENCE_IMAGE" $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Independent 7-Zip extraction failed' }
+          $archiveStats = & $sevenZip l -slt -ba $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read embedded archive inventory' }
+          $archiveStats | Set-Content -LiteralPath (Join-Path $scratch 'archive.txt') -Encoding UTF8
+          $env:NSIS_ARCHIVE_LISTING = Join-Path $scratch 'archive.txt'
+          'Installing the exact EXE in the same disposable destination as the original run'
+          $install = Start-Process -FilePath $exe -ArgumentList "/S /currentuser /D=$env:NSIS_INSTALLED_IMAGE" -PassThru
+          if (-not $install.WaitForExit(30 * 60 * 1000)) {
+            & taskkill.exe /PID $install.Id /T /F | Out-Null
+            throw 'Candidate installer timed out'
+          }
+          $install.Refresh()
+          if ($install.ExitCode -ne 0) { throw "Candidate installer exited $($install.ExitCode)" }
+          @'
+          from collections import Counter
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          from scripts.releases.nsis_candidate import image_summary, inventory
+
+          index = Path(os.environ['NSIS_ARCHIVE_LISTING']).read_text(encoding='utf-8-sig')
+          blocks = Counter()
+          for entry in index.split('\n\n'):
+              attrs = dict(line.split(' = ', 1) for line in entry.splitlines() if ' = ' in line)
+              if attrs.get('Block') and attrs.get('Size', '').isdigit():
+                  blocks[attrs['Block']] += int(attrs['Size'])
+          print(json.dumps({'solidBlocks': len(blocks), 'largestDecodedBlock': max(blocks.values(), default=0)}), flush=True)
+          reference = inventory(Path(os.environ['NSIS_REFERENCE_IMAGE']))
+          summary = image_summary(reference)
+          print('Independent embedded archive inventory:', json.dumps(summary), flush=True)
+          if summary != {'files': 128954, 'bytes': 7646084443,
+                         'sha256': 'b75de8e53abe3cca321d1e5df2bc9e853734e898d55ff8d1b9f1773f521b6f66'}:
+              sys.exit('Independent extraction does not exactly match the original pre-installer image')
+          installed = inventory(Path(os.environ['NSIS_INSTALLED_IMAGE']))
+          for expected in ('resources/package-type', 'Uninstall hermes-797c321.exe'):
+              print(f'Installer-created {expected}: {expected in installed}')
+              installed.pop(expected, None)
+          for name, paths in (
+              ('missing', reference.keys() - installed.keys()),
+              ('extra', installed.keys() - reference.keys()),
+              ('changed', {k for k in reference.keys() & installed.keys() if reference[k] != installed[k]}),
+          ):
+              groups = Counter('/'.join(p.split('/')[:4]) for p in paths)
+              print(json.dumps({'kind': name, 'count': len(paths), 'groups': groups.most_common(15),
+                                'examples': sorted(paths, key=lambda p: (len(p), p))[:12],
+                                'longest': sorted(paths, key=lambda p: (-len(p), p))[:3]}))
+          print('Installed inventory:', json.dumps(image_summary(installed)))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
