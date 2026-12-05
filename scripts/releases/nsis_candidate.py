@@ -116,6 +116,9 @@ def inspect_image(root: Path, commit: str, identity: dict) -> dict:
 def verify_installed(image: Path, installed: Path, commit: str, identity: dict) -> dict:
     proof = inspect_image(image, commit, identity)
     expected, actual = inventory(image), inventory(installed)
+    marker = actual.pop("resources/package-type", None)
+    if marker != {"size": 4, "sha256": hashlib.sha256(b"nsis").hexdigest()}:
+        raise ValueError("Invalid or missing NSIS package-type marker")
     actual.pop(f"Uninstall {identity['windowsExecutableName']}.exe", None)
     if expected != actual:
         raise ValueError("NSIS installed bytes differ from the complete unpacked image")

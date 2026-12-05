@@ -75,9 +75,18 @@ def test_full_image_verification_refuses_missing_or_changed_installed_payload(tm
     installed = tmp_path / "installed"
     shutil.copytree(image, installed)
     (installed / "Uninstall hermes-aaaaaaa.exe").write_bytes(b"uninstaller")
+    marker = installed / "resources/package-type"
+    marker.write_bytes(b"nsis")
     proof = candidate.verify_installed(image, installed, SHA, identity)
     assert proof["payloadVerified"] is True
     assert proof["image"]["sha256"] == expected["image"]["sha256"]
+    marker.write_bytes(b"nsis-web")
+    with pytest.raises(ValueError, match="package-type"):
+        candidate.verify_installed(image, installed, SHA, identity)
+    marker.unlink()
+    with pytest.raises(ValueError, match="package-type"):
+        candidate.verify_installed(image, installed, SHA, identity)
+    marker.write_bytes(b"nsis")
     target = installed / "resources/agent-payload/tools/python.exe"
     target.write_bytes(b"truncated")
     with pytest.raises(ValueError, match="installed bytes"):
