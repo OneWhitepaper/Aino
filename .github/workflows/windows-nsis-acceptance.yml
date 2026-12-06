@@ -10,6 +10,7 @@ permissions:
   actions: read
 
 env:
+  # Immutable candidate: the smoke driver may change; the EXE and file manifest do not.
   BUILD_RUN: '47609901325'
   BUILD_SHA: 339ce2aee02790ff2ee010aad6622e8c97160ffd
   PYTHONUTF8: '1'
