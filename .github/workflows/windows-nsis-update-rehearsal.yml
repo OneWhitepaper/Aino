@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  ACCEPTANCE_RUN: '47611227895'
+  ACCEPTANCE_RUN: '47615027251'
 
 jobs:
   first-install:
