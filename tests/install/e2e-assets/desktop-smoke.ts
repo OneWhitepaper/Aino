@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { randomUUID, X509Certificate } from 'node:crypto'
 import fs from 'node:fs'
+import type { RequestListener } from 'node:http'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
@@ -425,11 +426,12 @@ export async function holdNativeUpdate(handoff: NativeUpdateHandoff): Promise<vo
 }
 
 export async function prepareAccountFixture(enabled: boolean | undefined, out: string, env: SmokeEnvironment,
-  login: { keepSignedIn?: boolean; allowExisting?: boolean; requireExisting?: boolean } = {}) {
+  login: { keepSignedIn?: boolean; allowExisting?: boolean; requireExisting?: boolean } = {},
+  additionalHosts: Record<string, RequestListener> = {}) {
   if (!enabled) { return undefined }
   const account = await startPlatformServer()
   try {
-    const edge = await startHttpsEdge(out, { host: 'api.agentera.com.cn', handler: account.handler, tunnelOthers: false })
+    const edge = await startHttpsEdge(out, { host: 'api.agentera.com.cn', handler: account.handler, additionalHosts, tunnelOthers: false })
     Object.assign(env, edge.env, { NODE_USE_ENV_PROXY: '1', NODE_EXTRA_CA_CERTS: edge.caBundle })
     const proof = (phase?: NativeAccountPhase) => {
       const requests = phase ? account.requests.filter(request => request.receivedAt >= phase.startedAt && request.receivedAt <= phase.observedAt) : account.requests
@@ -615,12 +617,12 @@ function assertNativeHandoffOptions(options: SmokeOptions): void {
   }
 }
 
-async function prepareAccountLaunch(options: SmokeOptions, launch: Launch) {
+async function prepareAccountLaunch(options: SmokeOptions, launch: Launch, additionalHosts?: Record<string, RequestListener>) {
   const preserved = preservedSmokeAccount(options)
   const account = await prepareAccountFixture(options['platform-account'], options.out, launch.env, {
     keepSignedIn: options['native-handoff'] || options['keep-signed-in'], allowExisting: !!preserved,
     requireExisting: options['require-existing-account'],
-  })
+  }, additionalHosts)
   try {
     const bundleEnv = options.origin === 'bundled' ? readBundledBundleEnv(options.root) : undefined
     const predictedHome = bundleEnv ? predictSmokeHermesHome(launch.env, bundleEnv) : undefined
@@ -675,7 +677,8 @@ async function completeSmokeWindow(options: SmokeOptions, app: ElectronApplicati
 // `launchApp` is a parameter so a test can substitute a failing launcher and
 // exercise the seeding that happens before the launch without touching Playwright.
 export async function runInstalledDesktopSmoke(options: SmokeOptions, launchApp: LaunchElectron = (launch) => _electron.launch(launch),
-  checkpoint?: (app: ElectronApplication, page: Page) => Promise<unknown>): Promise<void> {
+  checkpoint?: (app: ElectronApplication, page: Page) => Promise<unknown>,
+  additionalHosts?: Record<string, RequestListener>): Promise<void> {
   assertNativeHandoffOptions(options)
   const out = options.out
   fs.mkdirSync(out, { recursive: true })
@@ -690,7 +693,7 @@ export async function runInstalledDesktopSmoke(options: SmokeOptions, launchApp:
     fs.accessSync(options.exe, fs.constants.X_OK)
     fs.accessSync(options.root)
     const launch: Launch = resolveSmokeLaunch(options)
-    const prepared = await prepareAccountLaunch(options, launch)
+    const prepared = await prepareAccountLaunch(options, launch, additionalHosts)
     account = prepared.account
     predictedHome = prepared.predictedHome
 

@@ -1,0 +1,97 @@
+name: Windows x64 NSIS isolated online-update rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      acceptance-run:
+        description: Successful exact-byte first-install workflow run ID
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  rehearsal:
+    if: >-
+      github.repository == 'OneWhitepaper/Aino' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/windows-x64-nsis-update-e2e-20261206'
+    runs-on: windows-latest
+    timeout-minutes: 330
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Gate the rehearsal on an accepted first install of the matching implementation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACCEPTANCE_RUN: ${{ inputs.acceptance-run }}
+        run: |
+          set -euo pipefail
+          [[ "$ACCEPTANCE_RUN" =~ ^[1-9][0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ACCEPTANCE_RUN" | jq -e '
+            .conclusion == "success" and
+            .head_branch == "codex/windows-x64-nsis-acceptance-20261206" and
+            .path == ".github/workflows/windows-nsis-acceptance.yml"' >/dev/null
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          repository: OneWhitepaper/Aino
+          run-id: ${{ inputs.acceptance-run }}
+          pattern: nsis-x64-replay-receipt-339ce2aee02790ff2ee010aad6622e8c97160ffd-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/verified-nsis-first-install
+      - name: Confirm the precise installation evidence and isolate driver state
+        shell: pwsh
+        run: |
+          $admission = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'verified-nsis-first-install/candidate.json') -Raw | ConvertFrom-Json
+          if ($admission.sourceCommit -cne '339ce2aee02790ff2ee010aad6622e8c97160ffd' -or
+              $admission.status -cne 'passed' -or -not $admission.native.payloadVerified -or
+              -not $admission.native.installRemoved -or -not $admission.packagedDesktopLaunched -or
+              -not $admission.nativeToolExecuted) { throw 'The preceding first-install evidence is incomplete' }
+          "HERMES_HOME=$env:RUNNER_TEMP/nsis-update-driver-home" | Add-Content -LiteralPath $env:GITHUB_ENV
+          "HERMES_RUNTIME_DIR=$env:RUNNER_TEMP/nsis-update-driver-runtime" | Add-Content -LiteralPath $env:GITHUB_ENV
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pm
+        id: pm
+        with:
+          toolchain: all
+          test-environment: 'true'
+          extras: '[]'
+          archive-inputs: 'false'
+          cache: 'false'
+          cache-python: 'false'
+          cache-node: 'false'
+          save-tools-cache: 'false'
+          save-python-cache: 'false'
+          save-node-cache: 'false'
+      - name: Prepare the existing mock account and desktop driver
+        shell: bash
+        run: |
+          just js-install-tests
+          openssl_bin=$(command -v openssl)
+          cygpath -w "$(dirname "$openssl_bin")" >> "$GITHUB_PATH"
+          node --experimental-strip-types --test tests/install/e2e-assets/nsis-update-edge.test.ts
+      - name: Build two full offline installers with an ephemeral test key and no publication credentials
+        shell: pwsh
+        run: |
+          python -m scripts.releases.nsis_update_fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the real OLD to NEW upgrade and corrupted-download rejection
+        shell: pwsh
+        env:
+          HERMES_PYTHON: ${{ steps.pm.outputs.python-path }}
+        run: |
+          & tests/install/e2e-assets/windows-nsis-update.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-nsis-upgrade-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/aino-nsis-upgrade/result.json
+          if-no-files-found: ignore
+          retention-days: 7
