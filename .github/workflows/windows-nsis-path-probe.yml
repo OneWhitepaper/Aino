@@ -1,0 +1,107 @@
+name: Windows NSIS path boundary probe
+
+on:
+  push:
+    branches: [codex/windows-x64-nsis-diagnostics-20261206]
+    paths: [.github/workflows/windows-nsis-path-probe.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  path-probe:
+    if: github.repository == 'OneWhitepaper/Aino' && github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - name: Exercise each file-system stage with the locked NSIS and 7-Zip versions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scratch = Join-Path $env:SystemDrive "aino-path-probe-$PID"
+          New-Item -ItemType Directory -Path $scratch | Out-Null
+          Set-Location $scratch
+          function Get-Kit($Name, $Tag, $Sha, $Target) {
+            curl.exe -fsSL --retry 2 -o $Name "https://github.com/electron-userland/electron-builder-binaries/releases/download/$Tag/$Name"
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $Name -Algorithm SHA256).Hash -ine $Sha) { throw 'Tool hash mismatch' }
+            New-Item -ItemType Directory -Path $Target | Out-Null
+            tar.exe -xzf $Name -C $Target
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot extract tool' }
+          }
+          Get-Kit 'nsis-bundle-3.12.tar.gz' 'nsis%401.2.1' '56997fdefe25e7928a1a68b4583d08b240b66cf660234053b20131a74cc082f4' 'nsis'
+          Get-Kit '7zip-win-x64.tar.gz' '7zip%401.0.0' 'be071f15bd6da2f78fe81c6ddef2009b0c4d8a51f36b780cb806c7e6df95e1b3' '7zip'
+          $py = (Get-Command python.exe).Source
+          $target = Join-Path $env:RUNNER_TEMP 'aino-nsis-candidate/smoke/install'
+          New-Item -ItemType Directory -Path "${scratch}/src", "${scratch}/long-temp-root-for-a-standard-user" | Out-Null
+          $env:TEMP = "${scratch}\long-temp-root-for-a-standard-user"
+          $env:TMP = $env:TEMP
+          'Temp: ' + $env:TEMP
+          @'
+          import pathlib
+          directory = 'resources/agent-payload/venv/Lib/site-packages/elevenlabs/text_to_speech/types'
+          for size in (175, 190, 195, 200, 203, 204, 205, 206, 208, 209, 214, 216, 220, 222, 233, 240, 250):
+              path = pathlib.Path('src', directory, f'{size}-' + 'r' * (size - len(directory) - 8) + '.pyc')
+              path.parent.mkdir(parents=True, exist_ok=True)
+              pathlib.Path('\\\\?\\' + str(path.resolve())).write_text(str(size))
+          '@ | & $py -
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot create path samples' }
+          Push-Location src
+          & "$scratch/7zip/bin/7za.exe" a "$scratch/sample.7z" resources
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot compress samples' }
+          Pop-Location
+          @'
+          import pathlib
+          import sys
+          expected = {str(p.relative_to('src')) for p in pathlib.Path('src').rglob('*') if p.is_file()}
+          for text in sys.argv[1:]:
+              root = pathlib.Path('\\\\?\\' + text)
+              present = {str(p.relative_to(root)) for p in root.rglob('*') if p.is_file()}
+              missing = sorted((len(p), len(text) + 1 + len(p)) for p in expected - present)
+              print(text, 'checked', len(expected), 'missing relative/absolute lengths', missing,
+                    'changed', sum((root / p).read_bytes() != (pathlib.Path('src') / p).read_bytes() for p in present & expected), flush=True)
+          '@ | Set-Content -LiteralPath report.py -Encoding utf8
+          @'
+          Unicode true
+          RequestExecutionLevel user
+          SilentInstall silent
+          OutFile "probe.exe"
+          !addplugindir /x86-unicode "nsis\windows\Plugins\x86-unicode"
+          Section
+            InitPluginsDir
+            SetOutPath "$PLUGINSDIR"
+            File "sample.7z"
+            File "7zip\bin\7za.exe"
+            SetOutPath "$PLUGINSDIR\7z-out"
+            Nsis7z::Extract "$PLUGINSDIR\sample.7z"
+            SetOutPath "$INSTDIR\shell-copy"
+            ClearErrors
+            CopyFiles /SILENT "$PLUGINSDIR\7z-out\*" $OUTDIR
+            IfErrors 0 +2
+              Goto copy_failed
+            Goto copy_done
+            copy_failed:
+              FileOpen $1 "${PROBE}\copy-returned-error.txt" w
+              FileClose $1
+            copy_done:
+            SetOutPath "$INSTDIR\plugin-direct"
+            Nsis7z::Extract "$PLUGINSDIR\sample.7z"
+            nsExec::ExecToLog '"$PLUGINSDIR\7za.exe" x -y -bd -bso0 -bsp0 "-o$INSTDIR\standalone" "$PLUGINSDIR\sample.7z"'
+            Pop $1
+            StrCmp $1 "0" +3
+              SetErrorLevel 2
+              Quit
+            SetOutPath "${PROBE}"
+            ExecWait '"${PYTHON}" "${PROBE}\report.py" "$PLUGINSDIR\7z-out" "$INSTDIR\shell-copy" "$INSTDIR\plugin-direct" "$INSTDIR\standalone"' $1
+            StrCmp $1 "0" +3
+              SetErrorLevel 3
+              Quit
+            RMDir /r "\\?\$INSTDIR\standalone"
+          SectionEnd
+          '@ | Set-Content -LiteralPath probe.nsi -Encoding ascii
+          & .\nsis\makensis.cmd "/DPROBE=$scratch" "/DPYTHON=$py" probe.nsi
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot compile NSIS probe' }
+          # Child stdout is inherited and contains the inventory before NSIS removes its plugin directory.
+          & .\probe.exe /S /D=$target | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Probe exited $LASTEXITCODE" }
+          'CopyFiles reported an error: ' + (Test-Path -LiteralPath copy-returned-error.txt)
+          'NSIS extended-path recursive removal left the output: ' + (Test-Path -LiteralPath "$target/standalone")
