@@ -1,7 +1,8 @@
 # Full offline installer feasibility on a hosted runner. This is not release acceptance.
 param(
     [Parameter(Mandatory=$true)][string]$Commit,
-    [string]$Source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+    [string]$Source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..')),
+    [string]$ReplayInputs = ''
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -14,8 +15,20 @@ $Private = Join-Path $Root 'private'
 $Work = Join-Path $Root 'smoke'
 $Node = (Get-Command node.exe -ErrorAction Stop).Source
 $Python = (Get-Command python.exe -ErrorAction Stop).Source
-$selection = Get-Content -LiteralPath (Join-Path $Private 'selection.json') -Raw | ConvertFrom-Json
-$build = Get-Content -LiteralPath (Join-Path $Root 'public/build.json') -Raw | ConvertFrom-Json
+$buildPath = Join-Path $Root 'public/build.json'
+if ($ReplayInputs) {
+    $ReplayInputs = [IO.Path]::GetFullPath($ReplayInputs)
+    $buildPath = Join-Path $ReplayInputs 'build.json'
+    $build = Get-Content -LiteralPath $buildPath -Raw | ConvertFrom-Json
+    $selection = [pscustomobject]@{
+        installer = Join-Path $ReplayInputs $build.installer.name
+        identity = [pscustomobject]@{ windowsExecutableName = [IO.Path]::GetFileNameWithoutExtension($build.exe) }
+    }
+} else {
+    $build = Get-Content -LiteralPath $buildPath -Raw | ConvertFrom-Json
+    $selection = Get-Content -LiteralPath (Join-Path $Private 'selection.json') -Raw | ConvertFrom-Json
+}
+
 $receipt = @{ installExitCode=$null; payloadVerified=$false; smokeExitCode=$null; cleanupExitCode=$null; installRemoved=$false }
 $failed = $false
 $attempted = $false
@@ -36,14 +49,15 @@ try {
         throw 'Native Windows x64 required; emulation is not coverage'
     }
     if ((Run-Node @('-p', 'process.arch')) -cne 'x64') { throw 'Native x64 driver Node required' }
-    if ($build.sourceCommit -cne $Commit -or $build.autoUpdateAccepted -ne $false) { throw 'Wrong candidate build identity' }
+    if ($build.sourceCommit -cne $Commit -or $build.autoUpdateAccepted -ne $false -or
+        $build.exe -cnotmatch '^[A-Za-z0-9._-]+\.exe$') { throw 'Wrong candidate build identity' }
     $metadata = Join-Path $PSScriptRoot 'bundle-smoke-metadata.mjs'
     # The same path admission and commit-stamp validator used by windows-bundle-smoke.ps1.
     Run-Node @($metadata, 'prepare', '--work', $Work, '--out', $Private)
     . (Join-Path $PSScriptRoot 'desktop-smoke-windows.ps1')
     $install = Join-Path $Work 'install'
     $installer = [IO.Path]::GetFullPath($selection.installer)
-    $release = [IO.Path]::GetFullPath((Join-Path $Source 'apps/desktop/release'))
+    $release = if ($ReplayInputs) { $ReplayInputs } else { [IO.Path]::GetFullPath((Join-Path $Source 'apps/desktop/release')) }
     if (-not $installer.StartsWith($release + '\', [StringComparison]::OrdinalIgnoreCase) -or
         [IO.Path]::GetFileName($installer) -cne $build.installer.name -or
         (Get-Item -LiteralPath $installer).Length -ne $build.installer.size -or
@@ -64,7 +78,11 @@ try {
     if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant() -cne $build.installer.sha256) {
         throw 'Installer changed during installation'
     }
-    & $Python -m scripts.releases.nsis_candidate verify
+    if ($ReplayInputs) {
+        & $Python -m scripts.releases.nsis_candidate replay-verify --commit $Commit --receipt $buildPath
+    } else {
+        & $Python -m scripts.releases.nsis_candidate verify
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Installed image or full payload verification failed' }
     $receipt.payloadVerified = $true
     $exe = Join-Path $install ($selection.identity.windowsExecutableName + '.exe')
@@ -81,7 +99,7 @@ try {
         $receipt.smokeExitCode = Invoke-OutsideRunnerJob 'nsis-installed' $Work $Node @(
             (Join-Path $PSScriptRoot 'desktop-smoke.ts'), '--exe', $exe, '--root', $payload,
             '--origin', 'bundled', '--home', $home, '--user-data', $userData, '--out', $Private,
-            '--phase', 'installed', '--expect-commit', $Commit, '--tool-smoke') 30
+            '--phase', 'installed', '--expect-commit', $Commit, '--platform-account', '--tool-smoke') 30
         if ($receipt.smokeExitCode -ne 0) {
             $chatPath = Join-Path $Private 'desktop-chat-installed.json'
             if (Test-Path -LiteralPath $chatPath -PathType Leaf) {
@@ -110,7 +128,14 @@ try {
                 $cli = Join-Path $install ('resources/agent-payload/' + $stamp.runtime.commands.hermes)
                 $before = $env:HERMES_HOME
                 try {
-                    foreach ($testHome in @((Join-Path $Work 'home'), (Join-Path $Work 'user-data/hermes-home'))) {
+                    $homes = @((Join-Path $Work 'home'), (Join-Path $Work 'user-data/hermes-home'))
+                    $accounts = Join-Path $Work 'user-data/account-workspaces'
+                    if (Test-Path -LiteralPath $accounts -PathType Container) {
+                        $homes += @(Get-ChildItem -LiteralPath $accounts -Directory | Where-Object {
+                            ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and $_.Name -cmatch '^([a-f0-9]{64}|signed-out)$'
+                        } | ForEach-Object { Join-Path $_.FullName 'home' })
+                    }
+                    foreach ($testHome in $homes) {
                         if (Test-Path -LiteralPath (Join-Path $testHome 'gateway_state.json') -PathType Leaf) {
                             $env:HERMES_HOME = $testHome
                             & $cli gateway stop

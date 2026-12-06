@@ -211,3 +211,21 @@ def test_build_uses_exact_commit_and_prepared_builder_without_signing_or_publish
     for _, options in calls:
         assert not any(key.startswith(("AZURE_", "CSC_LINK", "CLOUDFLARE_")) for key in options["env"])
     assert json.loads((root / "public/build.json").read_text(encoding="utf-8-sig"))["status"] == "built"
+
+
+def test_replayed_install_matches_the_original_bytes_without_rebuilding(tmp_path):
+    from scripts.releases import nsis_candidate as candidate
+
+    installed = tmp_path / "installed"
+    identity = _image(installed)
+    proof = candidate.inspect_image(installed, SHA, identity)
+    receipt = {**proof, "sourceCommit": SHA, "status": "built", "autoUpdateAccepted": False,
+               "kind": "windows-nsis-build-feasibility"}
+    (installed / "resources/package-type").write_bytes(b"nsis")
+    (installed / "Uninstall hermes-aaaaaaa.exe").write_bytes(b"uninstaller")
+    assert candidate.verify_replayed_install(installed, receipt, SHA)["image"] == proof["image"]
+    with pytest.raises(ValueError, match="original commit"):
+        candidate.verify_replayed_install(installed, receipt, "f" * 40)
+    (installed / "resources/agent-payload/app/different.py").write_text("not in original")
+    with pytest.raises(ValueError, match="original complete image"):
+        candidate.verify_replayed_install(installed, receipt, SHA)

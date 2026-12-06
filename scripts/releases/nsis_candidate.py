@@ -116,11 +116,7 @@ def inspect_image(root: Path, commit: str, identity: dict) -> dict:
 
 def verify_installed(image: Path, installed: Path, commit: str, identity: dict) -> dict:
     proof = inspect_image(image, commit, identity)
-    expected, actual = inventory(image), inventory(installed)
-    marker = actual.pop("resources/package-type", None)
-    if marker != {"size": 4, "sha256": hashlib.sha256(b"nsis").hexdigest()}:
-        raise ValueError("Invalid or missing NSIS package-type marker")
-    actual.pop(f"Uninstall {identity['windowsExecutableName']}.exe", None)
+    expected, actual = inventory(image), installed_files(installed, identity)
     if expected != actual:
         missing = sorted(expected.keys() - actual.keys())
         extra = sorted(actual.keys() - expected.keys())
@@ -130,6 +126,29 @@ def verify_installed(image: Path, installed: Path, commit: str, identity: dict) 
         raise ValueError(f"NSIS installed bytes differ from the complete unpacked image: {counts}; {examples}")
     installed_proof = inspect_image(installed, commit, identity)
     return {**proof, "payloadVerified": True, "installedImage": installed_proof["image"]}
+
+
+def installed_files(installed: Path, identity: dict) -> dict:
+    actual = inventory(installed)
+    marker = actual.pop("resources/package-type", None)
+    if marker != {"size": 4, "sha256": hashlib.sha256(b"nsis").hexdigest()}:
+        raise ValueError("Invalid or missing NSIS package-type marker")
+    actual.pop(f"Uninstall {identity['windowsExecutableName']}.exe", None)
+    return actual
+
+
+def verify_replayed_install(installed: Path, receipt: dict, commit: str) -> dict:
+    exe = receipt.get("exe", "")
+    if (receipt.get("sourceCommit") != commit or receipt.get("kind") != "windows-nsis-build-feasibility"
+            or receipt.get("status") != "built" or receipt.get("autoUpdateAccepted") is not False
+            or not re.fullmatch(r"[A-Za-z0-9._-]+\.exe", exe)):
+        raise ValueError("Replay requires only the original commit build receipt")
+    identity = {"windowsExecutableName": exe[:-4], "appId": receipt["appId"]}
+    proof = inspect_image(installed, commit, identity)
+    installed_image = image_summary(installed_files(installed, identity))
+    if installed_image != receipt.get("image") or proof["payload"] != receipt.get("payload"):
+        raise ValueError("Replayed NSIS installation differs from the original complete image")
+    return {**proof, "image": installed_image, "payloadVerified": True}
 
 
 def product_identity(source: Path, commit: str) -> dict:
@@ -219,10 +238,27 @@ def collect(root: Path, commit: str) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("build", "verify", "collect"))
+    parser.add_argument("command", choices=("build", "verify", "collect", "replay-verify", "replay-collect"))
+    parser.add_argument("--commit")
+    parser.add_argument("--receipt", type=Path)
     args = parser.parse_args()
-    commit = admit(dict(os.environ), document(Path(os.environ["GITHUB_EVENT_PATH"])))
     root = Path(os.environ["RUNNER_TEMP"]).resolve() / "aino-nsis-candidate"
+    if args.command.startswith("replay-"):
+        if (os.environ.get("GITHUB_REPOSITORY") != "OneWhitepaper/Aino"
+                or os.environ.get("GITHUB_REF") != "refs/heads/codex/windows-x64-nsis-acceptance-20261206"
+                or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+                or os.environ.get("RUNNER_OS") != "Windows" or not re.fullmatch(r"[a-f0-9]{40}", args.commit or "")):
+            raise ValueError("Replay requires the disposable Windows acceptance branch and a full build SHA")
+        if args.command == "replay-collect":
+            if collect(root, args.commit)["status"] != "passed":
+                raise ValueError("Replayed install receipt did not record a complete pass")
+            return
+        receipt = document(args.receipt)
+        proof = verify_replayed_install(root / "smoke/install", receipt, args.commit)
+        write(root / "public/build.json", receipt)
+        write(root / "private/installed.json", proof)
+        return
+    commit = admit(dict(os.environ), document(Path(os.environ["GITHUB_EVENT_PATH"])))
     if args.command == "collect":
         collect(root, commit)
         return
