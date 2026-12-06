@@ -89,16 +89,16 @@ try {
     $payload = Join-Path $install 'resources/agent-payload'
     Run-Node @($metadata, 'stamp', '--commit', $Commit, '--platform', 'win32',
         '--stamp', (Join-Path $install 'resources/install-stamp.json')) | Out-Null
-    $home = Join-Path $Work 'home'
+    $smokeHome = Join-Path $Work 'home'
     $userData = Join-Path $Work 'user-data'
-    New-Item -ItemType Directory -Path $home, $userData | Out-Null
+    New-Item -ItemType Directory -Path $smokeHome, $userData | Out-Null
     Push-Location $Work
     try {
         # Reuse the existing runner-job escape so the real packaged canonical
         # gateway can detach, exactly as the existing Windows desktop journeys do.
         $receipt.smokeExitCode = Invoke-OutsideRunnerJob 'nsis-installed' $Work $Node @(
             (Join-Path $PSScriptRoot 'desktop-smoke.ts'), '--exe', $exe, '--root', $payload,
-            '--origin', 'bundled', '--home', $home, '--user-data', $userData, '--out', $Private,
+            '--origin', 'bundled', '--home', $smokeHome, '--user-data', $userData, '--out', $Private,
             '--phase', 'installed', '--expect-commit', $Commit, '--platform-account', '--tool-smoke') 30
         if ($receipt.smokeExitCode -ne 0) {
             $chatPath = Join-Path $Private 'desktop-chat-installed.json'
