@@ -131,12 +131,13 @@ def test_safe_projection_never_uploads_raw_smoke_data_or_claims_native_acceptanc
     (tmp_path / "public/build.json").write_text(json.dumps({"sourceCommit": SHA, "status": "built", "image": image}), encoding="utf-8")
     (private / "installed.json").write_text(json.dumps({"payloadVerified": True, "image": image}), encoding="utf-8")
     (private / "native.json").write_text(json.dumps({"installExitCode": 0, "payloadVerified": True,
-        "smokeExitCode": 0, "cleanupExitCode": 0, "secret": "do-not-upload"}), encoding="utf-8")
+        "smokeExitCode": 0, "cleanupExitCode": 0, "installRemoved": True, "secret": "do-not-upload"}), encoding="utf-8")
     (private / "host.json").write_text(json.dumps({"caption": "Microsoft Windows Server 2025 Datacenter",
         "version": "10.0.26100", "productType": 3, "elevated": True, "architecture": "x64"}), encoding="utf-8")
     (private / "desktop-chat-installed.json").write_text(json.dumps({"status": "passed", "phase": "installed",
         "expectedCommit": SHA, "provenanceCommit": SHA, "turnComplete": True, "origin": "bundled",
-        "identity": {"commit": SHA}, "prompt": "private prompt", "backend": {"command": "token=private"}}), encoding="utf-8")
+        "identity": {"commit": SHA}, "tool": {"status": "passed", "name": "write_file"},
+        "prompt": "private prompt", "backend": {"command": "token=private"}}), encoding="utf-8")
     summary = candidate.collect(tmp_path, SHA)
     assert summary["status"] == "passed"
     assert summary["candidateOnly"] is True
@@ -145,6 +146,18 @@ def test_safe_projection_never_uploads_raw_smoke_data_or_claims_native_acceptanc
     assert summary["windows10Accepted"] is False
     assert summary["windows11Accepted"] is False
     assert summary["host"]["productType"] == 3
+    assert summary["nativeToolExecuted"] is True
+    assert summary["native"]["installRemoved"] is True
+    chat_file = private / "desktop-chat-installed.json"
+    chat = json.loads(chat_file.read_text(encoding="utf-8"))
+    chat_file.write_text(json.dumps({**chat, "tool": {"status": "failed"}}), encoding="utf-8")
+    assert candidate.collect(tmp_path, SHA)["status"] == "failed"
+    chat_file.write_text(json.dumps(chat), encoding="utf-8")
+    native_file = private / "native.json"
+    native = json.loads(native_file.read_text(encoding="utf-8"))
+    native_file.write_text(json.dumps({**native, "installRemoved": False}), encoding="utf-8")
+    assert candidate.collect(tmp_path, SHA)["status"] == "failed"
+    native_file.write_text(json.dumps(native), encoding="utf-8")
     serialized = json.dumps(summary)
     assert "private prompt" not in serialized and "do-not-upload" not in serialized and "token=" not in serialized
     (tmp_path / "public/build.json").unlink()

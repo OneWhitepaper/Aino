@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 
-from pm.filesystem import is_junction
+from pm.filesystem import is_junction, long_root
 from pm.package import machine_matches_binary
 from scripts.bundles.desktop_prepare import require_source
 
@@ -63,6 +63,7 @@ def child(root: Path, relative: str) -> Path:
 
 
 def inventory(root: Path) -> dict:
+    root = long_root(root)
     result = {}
     for path in sorted(root.rglob("*")):
         if path.is_symlink() or is_junction(path):
@@ -121,7 +122,12 @@ def verify_installed(image: Path, installed: Path, commit: str, identity: dict) 
         raise ValueError("Invalid or missing NSIS package-type marker")
     actual.pop(f"Uninstall {identity['windowsExecutableName']}.exe", None)
     if expected != actual:
-        raise ValueError("NSIS installed bytes differ from the complete unpacked image")
+        missing = sorted(expected.keys() - actual.keys())
+        extra = sorted(actual.keys() - expected.keys())
+        changed = sorted(name for name in expected.keys() & actual.keys() if expected[name] != actual[name])
+        counts = f"{len(missing)} missing, {len(extra)} extra, {len(changed)} changed"
+        examples = {"missing": missing[:4], "extra": extra[:4], "changed": changed[:4]}
+        raise ValueError(f"NSIS installed bytes differ from the complete unpacked image: {counts}; {examples}")
     installed_proof = inspect_image(installed, commit, identity)
     return {**proof, "payloadVerified": True, "installedImage": installed_proof["image"]}
 
@@ -187,7 +193,8 @@ def collect(root: Path, commit: str) -> dict:
         native = document(private / "native.json")
         summary["native"] = {key: native.get(key) == 0 and type(native.get(key)) is int
                              for key in ("installExitCode", "smokeExitCode", "cleanupExitCode")}
-        summary["native"]["payloadVerified"] = native.get("payloadVerified") is True
+        for key in ("payloadVerified", "installRemoved"):
+            summary["native"][key] = native.get(key) is True
         built = document(root / "public/build.json")
         installed = document(private / "installed.json")
         if (built.get("sourceCommit") != commit or built.get("status") != "built"
@@ -199,7 +206,9 @@ def collect(root: Path, commit: str) -> dict:
             and chat.get("expectedCommit") == commit and chat.get("provenanceCommit") == commit
             and chat.get("identity", {}).get("commit") == commit and chat.get("turnComplete") is True
             and chat.get("origin") == "bundled")
-        if summary["packagedDesktopLaunched"] and all(summary["native"].values()):
+        tool = chat.get("tool", {})
+        summary["nativeToolExecuted"] = tool.get("status") == "passed" and tool.get("name") == "write_file"
+        if summary["packagedDesktopLaunched"] and summary["nativeToolExecuted"] and all(summary["native"].values()):
             summary["status"] = "passed"
         summary["evidenceComplete"] = True
     except (ValueError, OSError):

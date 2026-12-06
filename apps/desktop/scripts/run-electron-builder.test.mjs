@@ -190,6 +190,8 @@ test('prepared NSIS forwards local tools and a Windows-only generic config for t
     const toolsets = Object.fromEntries(['sevenZip', 'icons', 'winCodeSign', 'nsis'].map(name => [name, path.join(out, name)]))
     toolsets.nsisResources = path.join(toolsets.nsis, 'plugins')
     for (const dir of Object.values(toolsets)) fs.mkdirSync(dir, { recursive: true })
+    fs.mkdirSync(path.join(toolsets.sevenZip, 'bin'))
+    for (const name of ['bin/7za.exe', 'LICENSE.txt', 'COPYING']) fs.writeFileSync(path.join(toolsets.sevenZip, name), name)
     const entry = process.platform === 'win32' ? 'makensis.cmd' : 'makensis'
     fs.writeFileSync(path.join(toolsets.nsis, entry), 'compiler fixture')
     const dotnetRoot = path.join(out, 'dotnet')
@@ -218,6 +220,13 @@ test('prepared NSIS forwards local tools and a Windows-only generic config for t
     const compiler = await supplier.getMakeNsisPath(copied, path.join(source, 'apps/desktop/build'))
     assert.equal(fs.readFileSync(compiler.path, 'utf8'), 'compiler fixture')
     assert.ok(fs.statSync(await supplier.getNsisPluginsPath(copied, path.join(source, 'apps/desktop/build'))).isDirectory())
+    const hook = forwarded.find(arg => arg.endsWith('/use-prepared-nsis-templates.mjs'))
+    assert.ok(hook)
+    const nsisUtil = new URL('./targets/win/nsis/nsisUtil.js', 'file://' + createRequire(import.meta.url).resolve('app-builder-lib')).href
+    const child = spawnSync(process.execPath, ['--import', hook, '--input-type=module', '-e',
+      `console.log((await import(${JSON.stringify(nsisUtil)})).nsisTemplatesDir)`], { encoding: 'utf8' })
+    assert.equal(child.status, 0, child.stderr)
+    assert.equal(child.stdout.trim(), path.join(source, 'apps/desktop/build/prepared-packaging-tools/nsis-templates'))
     const { getAppUpdatePublishConfiguration, writeAppUpdateYaml } = await import(new URL('./publish/PublishManager.js',
       'file://' + createRequire(import.meta.url).resolve('app-builder-lib')).href)
     const configuration = await getAppUpdatePublishConfiguration({

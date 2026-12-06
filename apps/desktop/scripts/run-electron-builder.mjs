@@ -9,6 +9,7 @@ import { requireMsixPublisher } from '../../../scripts/msix-shared.mjs'
 import { readPackagingInputs, preparationRequired } from './prepared-packaging.mjs'
 import { readNativeInputs } from './prepared-native-deps.mjs'
 import { pinnedPackageRoot } from './prepare-packaging-tools.mjs'
+import { prepareNsisTemplates } from './prepare-nsis-templates.mjs'
 
 const source = path.resolve(import.meta.dirname, '../../..')
 const app = path.join(source, 'apps/desktop')
@@ -72,9 +73,10 @@ export function validatePreparedBuilderArgs(args, inputs) {
  * Copy mutable toolsets into the build resources directory: upstream's custom
  * Windows tool contract requires containment there. Never chmod/sign the cache.
  * @param {import('./prepared-packaging.mjs').PreparedPackaging} inputs
+ * @param {string} library The lock-pinned app-builder-lib root.
  * @returns {string[]}
  */
-function toolsetArguments(inputs) {
+function toolsetArguments(inputs, library) {
   const require = createRequire(path.join(source, 'apps/desktop/package.json'))
   const config = require(path.join(app, 'electron-builder.config.cjs'))
   const tools = path.join(app, config.directories?.buildResources || 'build', 'prepared-packaging-tools')
@@ -84,13 +86,17 @@ function toolsetArguments(inputs) {
   fs.writeFileSync(path.join(tools, 'package.json'), '{"type":"commonjs"}\n')
   // v27's unified NSIS bundle supplies its plugins through toolsets.nsis. The
   // nested resources tree has its own receipt, but no separate builder option.
-  return Object.entries(inputs.toolsets).filter(([name]) => name !== 'nsisResources').map(([name, directory]) => {
+  const args = Object.entries(inputs.toolsets).filter(([name]) => name !== 'nsisResources').map(([name, directory]) => {
     const destination = path.join(tools, name)
     fs.rmSync(destination, { recursive: true, force: true })
     fs.cpSync(directory, destination, { recursive: true, verbatimSymlinks: true })
     // Upstream parses this as a literal path after slicing file:// (not URL decoding).
     return `-c.toolsets.${name}.url=file://${destination}`
   })
+  if (inputs.formats.includes('nsis')) {
+    prepareNsisTemplates(path.join(library, 'templates/nsis'), tools)
+  }
+  return args
 }
 
 /**
@@ -171,7 +177,7 @@ export function runElectronBuilder(args, { spawn = spawnSync } = {}) {
   }
   if (validateOnly) return 0
   const builder = pinnedPackageRoot(source, 'electron-builder')
-  pinnedPackageRoot(source, 'app-builder-lib')
+  const library = pinnedPackageRoot(source, 'app-builder-lib')
   const require = createRequire(path.join(builder, 'package.json'))
   const bin = require(path.join(builder, 'package.json')).bin['electron-builder']
   // --import reads a bare Windows path's drive letter as a URL scheme.
@@ -183,13 +189,16 @@ export function runElectronBuilder(args, { spawn = spawnSync } = {}) {
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...process.env, NODE_OPTIONS: builderNodeOptions(), HERMES_PREPARED_PACKAGING: manifest,
     HERMES_PREPARED_NATIVE_DEPS: nativeDeps, HERMES_PREPARED_TARGET: inputs.target }
+  if (inputs.formats.includes('nsis')) {
+    preloads.push('--import', pathToFileURL(path.join(import.meta.dirname, 'use-prepared-nsis-templates.mjs')).href)
+  }
   if (inputs.dmgbuild) env.CUSTOM_DMGBUILD_PATH = inputs.dmgbuild
   if (inputs.windows?.dotnetRoot) env.DOTNET_ROOT = inputs.windows.dotnetRoot
   const result = spawn(process.execPath, [...preloads, path.join(builder, bin), ...args,
     ...(prepackaged ? ['--prepackaged', prepackaged] : []),
     '--config', 'electron-builder.config.cjs', '--publish', 'never', `-c.electronDist=${inputs.electron}`,
     ...nsisPublishArguments(inputs),
-    ...toolsetArguments(inputs)], { cwd: app, stdio: 'inherit', env })
+    ...toolsetArguments(inputs, library)], { cwd: app, stdio: 'inherit', env })
   if (result.error) throw result.error
   return result.status ?? 1
 }

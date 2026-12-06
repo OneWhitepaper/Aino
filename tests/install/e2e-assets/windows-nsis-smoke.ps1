@@ -16,7 +16,7 @@ $Node = (Get-Command node.exe -ErrorAction Stop).Source
 $Python = (Get-Command python.exe -ErrorAction Stop).Source
 $selection = Get-Content -LiteralPath (Join-Path $Private 'selection.json') -Raw | ConvertFrom-Json
 $build = Get-Content -LiteralPath (Join-Path $Root 'public/build.json') -Raw | ConvertFrom-Json
-$receipt = @{ installExitCode=$null; payloadVerified=$false; smokeExitCode=$null; cleanupExitCode=$null }
+$receipt = @{ installExitCode=$null; payloadVerified=$false; smokeExitCode=$null; cleanupExitCode=$null; installRemoved=$false }
 $failed = $false
 $attempted = $false
 function Run-Node([string[]]$Argv) {
@@ -82,7 +82,14 @@ try {
             (Join-Path $PSScriptRoot 'desktop-smoke.ts'), '--exe', $exe, '--root', $payload,
             '--origin', 'bundled', '--home', $home, '--user-data', $userData, '--out', $Private,
             '--phase', 'installed', '--expect-commit', $Commit, '--tool-smoke') 30
-        if ($receipt.smokeExitCode -ne 0) { throw 'Actual packaged desktop smoke failed' }
+        if ($receipt.smokeExitCode -ne 0) {
+            $chatPath = Join-Path $Private 'desktop-chat-installed.json'
+            if (Test-Path -LiteralPath $chatPath -PathType Leaf) {
+                $chatFailure = Get-Content -LiteralPath $chatPath -Raw | ConvertFrom-Json
+                if ($chatFailure.status -eq 'failed') { Write-Host ('Desktop smoke: ' + $chatFailure.error) }
+            }
+            throw 'Actual packaged desktop smoke failed'
+        }
     } finally { Pop-Location }
 } catch {
     $failed = $true
@@ -92,18 +99,41 @@ try {
     try {
         if ($attempted) {
             $exe = Join-Path $Work ('install/' + $selection.identity.windowsExecutableName + '.exe')
-            # The existing smoke normally closes its window before returning.
-            if (@(Get-VerifiedDesktopWindows $exe).Count) { Close-VerifiedDesktop $exe }
+            # The journey owns both homes. A normal window close intentionally
+            # leaves its canonical gateway running; stop only this test host.
+            if (Test-Path -LiteralPath $exe -PathType Leaf) {
+                if (@(Get-VerifiedDesktopWindows $exe).Count) { Close-VerifiedDesktop $exe }
+            }
+            $stampPath = Join-Path $install 'resources/install-stamp.json'
+            if (Test-Path -LiteralPath $stampPath -PathType Leaf) {
+                $stamp = Get-Content -LiteralPath $stampPath -Raw | ConvertFrom-Json
+                $cli = Join-Path $install ('resources/agent-payload/' + $stamp.runtime.commands.hermes)
+                $before = $env:HERMES_HOME
+                try {
+                    foreach ($testHome in @((Join-Path $Work 'home'), (Join-Path $Work 'user-data/hermes-home'))) {
+                        if (Test-Path -LiteralPath (Join-Path $testHome 'gateway_state.json') -PathType Leaf) {
+                            $env:HERMES_HOME = $testHome
+                            & $cli gateway stop
+                            if ($LASTEXITCODE -ne 0) { throw 'Could not stop the smoke-owned gateway' }
+                        }
+                    }
+                } finally { $env:HERMES_HOME = $before }
+            }
             $uninstaller = Join-Path $Work ('install/Uninstall ' + $selection.identity.windowsExecutableName + '.exe')
             if (-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw 'Candidate uninstaller missing' }
-            $process = Start-Process -FilePath $uninstaller -ArgumentList "/S /currentuser _?=$install" -PassThru
+            # Execute a byte-identical copy outside INSTDIR so a live uninstaller
+            # cannot be the reason that a successful removal leaves a file behind.
+            $outside = Join-Path $Work 'uninstaller.exe'
+            Copy-Item -LiteralPath $uninstaller -Destination $outside
+            $process = Start-Process -FilePath $outside -ArgumentList "/S /currentuser _?=$install" -PassThru
             if (-not $process.WaitForExit(5 * 60 * 1000)) {
                 & taskkill.exe /PID $process.Id /T /F | Out-Null
                 throw 'Candidate uninstall timed out'
             }
             $process.Refresh()
             $receipt.cleanupExitCode = $process.ExitCode
-            if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath $exe)) { throw 'Candidate uninstall did not remove the app' }
+            $receipt.installRemoved = -not (Test-Path -LiteralPath $install)
+            if ($process.ExitCode -ne 0 -or -not $receipt.installRemoved) { throw 'Candidate uninstall did not remove the complete app' }
         }
     } catch {
         $failed = $true

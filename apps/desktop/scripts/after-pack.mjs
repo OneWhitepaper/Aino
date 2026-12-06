@@ -128,6 +128,15 @@ async function packPlatform(context, payload) {
     return
   }
 
+  if (context.targets?.some(target => target.name === 'nsis')) {
+    // The installer embeds 7za.exe from the verified archive toolset. Ship its
+    // notices in the app image itself, covered by the installed-byte check.
+    const from = path.join(context.packager.buildResourcesDir, 'prepared-packaging-tools/sevenZip')
+    const to = path.resolve(payload, '../licenses/7zip')
+    await mkdir(to, { recursive: true })
+    await Promise.all(['LICENSE.txt', 'COPYING'].map(file => copyFile(path.join(from, file), path.join(to, file))))
+  }
+
   const productName = context.packager?.appInfo?.productFilename || 'Hermes'
   const exe = path.join(context.appOutDir, `${productName}.exe`)
 
