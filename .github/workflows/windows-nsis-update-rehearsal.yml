@@ -80,9 +80,13 @@ jobs:
           save-tools-cache: 'false'
           save-python-cache: 'false'
           save-node-cache: 'false'
-      - name: Prepare the existing mock account and desktop driver
+      - name: Verify the pair can be packaged and prepare the desktop driver
         shell: bash
+        env:
+          HERMES_PYTHON: ${{ steps.pm.outputs.python-path }}
         run: |
+          set -euo pipefail
+          bash scripts/run_tests.sh tests/scripts/test_release_nsis_update_fixture.py
           just js-install-tests
           openssl_bin=$(command -v openssl)
           cygpath -w "$(dirname "$openssl_bin")" >> "$GITHUB_PATH"

@@ -11,9 +11,11 @@ import sys
 
 from pm.filesystem import remove_tree
 from scripts.releases.nsis_candidate import ROOT, document, write
+from scripts.releases.versioning import attempt_ref
 
 
-VERSIONS = ("9900.0.1", "9900.0.2")
+# Four-digit majors are reserved by the release tooling for historical CalVer.
+VERSIONS = ("990.0.1", "990.0.2")
 HOST = "https://aino-nsis-update.invalid"
 APP_ID = "com.ablankpaper.aino-bundled"
 KEY_ID = "ephemeral-ci-only"
@@ -27,7 +29,7 @@ def call(argv: list[str], env: dict[str, str], *, result: bool = False) -> str:
 def build_pair(env: dict[str, str], base: str, workspace: Path, output: Path) -> dict:
     versioned = {}
     for version in VERSIONS:
-        claim = f"rc.1-v{version}"
+        claim = attempt_ref(version, 1)
         call(["git", "tag", "-a", claim, "-m", "LOCAL TEST ONLY: ephemeral NSIS acceptance"], env)
         claim_object = call(["git", "rev-parse", f"refs/tags/{claim}"], env, result=True)
         directory = workspace / version
@@ -47,7 +49,7 @@ def build_pair(env: dict[str, str], base: str, workspace: Path, output: Path) ->
                     or stamp.get("windowsInstaller") != "nsis" or stamp.get("updateMechanism") != "electron-updater"):
                 raise ValueError("The fixture did not build as an updater-enabled Windows installer")
             remove_tree(build / "win-unpacked")
-            versioned[version] = {"installer": str(installer), "claimObject": claim_object}
+            versioned[version] = {"version": version, "installer": str(installer), "claimObject": claim_object}
         finally:
             call(["git", "tag", "-d", claim], env)
     return versioned

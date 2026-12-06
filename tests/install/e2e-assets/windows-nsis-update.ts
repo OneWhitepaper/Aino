@@ -25,7 +25,7 @@ const { openAbout, waitForUpdate }: {
 const { prepareWindowForInput }: { prepareWindowForInput(app: ElectronApplication, page: Page): Promise<void> } = require('./window-input.cjs')
 
 const absolute = z.string().refine(path.isAbsolute)
-const version = z.enum(['9900.0.1', '9900.0.2'])
+const version = z.string().regex(/^(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/)
 const sha = z.string().regex(/^[0-9a-f]{40}$/)
 const spec = z.object({ exe: absolute, installer: absolute, home: absolute, userData: absolute, work: absolute,
   python: absolute, privateKeyFile: absolute, oldVersion: version, newVersion: version, oldCommit: sha, newCommit: sha,
@@ -107,7 +107,6 @@ async function continueFromOld(app: ElectronApplication, page: Page, options: Sp
 }
 
 async function runOld(options: Spec) {
-  if (options.oldVersion !== '9900.0.1' || options.newVersion !== '9900.0.2') { throw new Error('Fixture version pair required') }
   const out = path.join(options.work, 'proof')
   fs.mkdirSync(out, { recursive: true })
   const mock = await startMockServer()

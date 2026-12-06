@@ -39,7 +39,7 @@ function Find-AutomaticallyRelaunchedDesktop($OldPid, $ClickedAt) {
         if ($rows.Count -and (Test-Path -LiteralPath $Stamp -PathType Leaf)) {
             $current = Get-Content -LiteralPath $Stamp -Raw | ConvertFrom-Json
             $visible = @(Get-VerifiedDesktopWindows $Exe)
-            if ($current.displayVersion -ceq '9900.0.2' -and $rows.Count -eq 1 -and
+            if ($current.displayVersion -ceq $setup.new.version -and $rows.Count -eq 1 -and
                 $visible.Count -eq 1 -and $visible[0].Id -eq $rows[0].ProcessId) { return $rows[0] }
         }
         if ($oldRun -and (Test-Path -LiteralPath $oldRun.ExitFile -PathType Leaf) -and (Get-Content -LiteralPath $oldRun.ExitFile -Raw).Trim() -ne '0') {
@@ -56,7 +56,7 @@ try {
     $original = Start-Process -FilePath $setup.old.installer -ArgumentList "/S /currentuser /D=$Install" -PassThru
     if (-not $original.WaitForExit(1800000) -or $original.ExitCode -ne 0) { throw 'OLD installation failed' }
     $stampFacts = Get-Content -LiteralPath $Stamp -Raw | ConvertFrom-Json
-    if ($stampFacts.displayVersion -cne '9900.0.1' -or $stampFacts.commit -cne $setup.commit -or
+    if ($stampFacts.displayVersion -cne $setup.old.version -or $stampFacts.commit -cne $setup.commit -or
         $stampFacts.updateMechanism -cne 'electron-updater') { throw 'Incorrect OLD updater installation' }
     # Resolve the actual bundled EXE rather than a package or product-name guess.
     $windows = @(Get-ChildItem -LiteralPath $Install -Filter '*.exe' -File | Where-Object { $_.Name -notmatch '^Uninstall ' })
@@ -64,7 +64,7 @@ try {
     $Exe = $windows[0].FullName
     $spec = Join-Path $Work 'spec.json'
     @{ exe=$Exe; installer=$setup.new.installer; home=$HomeDir; userData=$UserData; work=$Work; python=$Python;
-        privateKeyFile=$setup.privateKeyFile; oldVersion='9900.0.1'; newVersion='9900.0.2'; oldCommit=$setup.commit;
+        privateKeyFile=$setup.privateKeyFile; oldVersion=$setup.old.version; newVersion=$setup.new.version; oldCommit=$setup.commit;
         newCommit=$setup.commit; claimObject=$setup.new.claimObject; appId=$setup.appId } | ConvertTo-Json |
         Set-Content -Encoding UTF8 -LiteralPath $spec
     $oldRun = Start-OutsideRunnerJob 'nsis-update-old' $Work $Node @($Driver, 'old', $spec)

@@ -6,7 +6,7 @@
     "composite": true,
     "noEmit": false
   },
-  "files": ["electron/backend-discovery.ts"],
+  "files": ["electron/backend-discovery.ts", "electron/updater/nsis-protocol.ts"],
   "include": [
     "e2e",
     "playwright.config.ts",
@@ -14,7 +14,9 @@
     "../../tests/install/e2e-assets/desktop-smoke.ts",
     "../../tests/install/e2e-assets/native-update-recovery.ts",
     "../../tests/install/e2e-assets/released-zip-migration.ts",
-    "../../tests/install/e2e-assets/observe-native-new.ts"
+    "../../tests/install/e2e-assets/observe-native-new.ts",
+    "../../tests/install/e2e-assets/windows-nsis-update.ts",
+    "../../tests/install/e2e-assets/nsis-update-edge*.ts"
   ],
   "exclude": ["src", "electron"]
 }

@@ -16,7 +16,7 @@ test('the isolated feed really sends invalid signatures and same-length corrupte
   const bytes = Buffer.from('MZ inert executable fixture')
   await fs.writeFile(binary, bytes)
   const pair = generateKeyPairSync('ed25519')
-  const version = '9900.0.2'
+  const version = '1.2.3'
   const appId = 'com.ablankpaper.aino-bundled'
   const fixture = await makeNsisUpdateFixture({ installer: binary, newVersion: version, newCommit: 'a'.repeat(40),
     claimObject: 'b'.repeat(40), privatePem: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), appId })
