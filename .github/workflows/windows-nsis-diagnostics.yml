@@ -3,6 +3,7 @@ name: Windows NSIS candidate inventory diagnosis
 on:
   push:
     branches: [codex/windows-x64-nsis-diagnostics-20261206]
+    paths: [.github/workflows/windows-nsis-diagnostics.yml]
 
 permissions:
   actions: read

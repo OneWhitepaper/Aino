@@ -31,6 +31,11 @@ jobs:
           Get-Kit 'nsis-bundle-3.12.tar.gz' 'nsis%401.2.1' '56997fdefe25e7928a1a68b4583d08b240b66cf660234053b20131a74cc082f4' 'nsis'
           Get-Kit '7zip-win-x64.tar.gz' '7zip%401.0.0' 'be071f15bd6da2f78fe81c6ddef2009b0c4d8a51f36b780cb806c7e6df95e1b3' '7zip'
           $py = (Get-Command python.exe).Source
+          $seven = Get-ChildItem -Path 7zip -Filter '7za.exe' -File -Recurse | Select-Object -First 1
+          Copy-Item -LiteralPath $seven.FullName -Destination '7za.exe'
+          $makensis = Get-ChildItem -Path nsis -Filter 'makensis.cmd' -File -Recurse | Select-Object -First 1
+          $nsisRoot = $makensis.DirectoryName
+          Get-ChildItem -Path "$nsisRoot/windows/Plugins/x86-unicode" -Filter '*7z*' | Select-Object -ExpandProperty Name
           $target = Join-Path $env:RUNNER_TEMP 'aino-nsis-candidate/smoke/install'
           New-Item -ItemType Directory -Path "${scratch}/src", "${scratch}/long-temp-root-for-a-standard-user" | Out-Null
           $env:TEMP = "${scratch}\long-temp-root-for-a-standard-user"
@@ -46,31 +51,32 @@ jobs:
           '@ | & $py -
           if ($LASTEXITCODE -ne 0) { throw 'Cannot create path samples' }
           Push-Location src
-          & "$scratch/7zip/bin/7za.exe" a "$scratch/sample.7z" resources
+          & "$scratch/7za.exe" a "$scratch/sample.7z" resources
           if ($LASTEXITCODE -ne 0) { throw 'Cannot compress samples' }
           Pop-Location
           @'
           import pathlib
           import sys
           expected = {str(p.relative_to('src')) for p in pathlib.Path('src').rglob('*') if p.is_file()}
+          log = pathlib.Path('report.out').open('w', encoding='utf-8')
           for text in sys.argv[1:]:
               root = pathlib.Path('\\\\?\\' + text)
               present = {str(p.relative_to(root)) for p in root.rglob('*') if p.is_file()}
               missing = sorted((len(p), len(text) + 1 + len(p)) for p in expected - present)
               print(text, 'checked', len(expected), 'missing relative/absolute lengths', missing,
-                    'changed', sum((root / p).read_bytes() != (pathlib.Path('src') / p).read_bytes() for p in present & expected), flush=True)
+                    'changed', sum((root / p).read_bytes() != (pathlib.Path('src') / p).read_bytes() for p in present & expected), file=log, flush=True)
           '@ | Set-Content -LiteralPath report.py -Encoding utf8
           @'
           Unicode true
           RequestExecutionLevel user
           SilentInstall silent
           OutFile "probe.exe"
-          !addplugindir /x86-unicode "nsis\windows\Plugins\x86-unicode"
+          !addplugindir /x86-unicode "${KIT}\windows\Plugins\x86-unicode"
           Section
             InitPluginsDir
             SetOutPath "$PLUGINSDIR"
             File "sample.7z"
-            File "7zip\bin\7za.exe"
+            File "7za.exe"
             SetOutPath "$PLUGINSDIR\7z-out"
             Nsis7z::Extract "$PLUGINSDIR\sample.7z"
             SetOutPath "$INSTDIR\shell-copy"
@@ -98,10 +104,10 @@ jobs:
             RMDir /r "\\?\$INSTDIR\standalone"
           SectionEnd
           '@ | Set-Content -LiteralPath probe.nsi -Encoding ascii
-          & .\nsis\makensis.cmd "/DPROBE=$scratch" "/DPYTHON=$py" probe.nsi
+          & $makensis.FullName "/DKIT=$nsisRoot" "/DPROBE=$scratch" "/DPYTHON=$py" probe.nsi
           if ($LASTEXITCODE -ne 0) { throw 'Cannot compile NSIS probe' }
-          # Child stdout is inherited and contains the inventory before NSIS removes its plugin directory.
-          & .\probe.exe /S /D=$target | Out-Host
-          if ($LASTEXITCODE -ne 0) { throw "Probe exited $LASTEXITCODE" }
+          $run = Start-Process -FilePath "$scratch/probe.exe" -ArgumentList "/S /D=$target" -PassThru -Wait
+          if ($run.ExitCode -ne 0) { throw "Probe exited $($run.ExitCode)" }
+          Get-Content -LiteralPath report.out
           'CopyFiles reported an error: ' + (Test-Path -LiteralPath copy-returned-error.txt)
           'NSIS extended-path recursive removal left the output: ' + (Test-Path -LiteralPath "$target/standalone")
