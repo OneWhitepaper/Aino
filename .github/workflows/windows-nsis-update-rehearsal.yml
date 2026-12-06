@@ -80,22 +80,29 @@ jobs:
           save-tools-cache: 'false'
           save-python-cache: 'false'
           save-node-cache: 'false'
-      - name: Verify the pair can be packaged and prepare the desktop driver
+      - name: Verify the pair can be packaged and the isolated feed serves the expected bytes
         shell: bash
         env:
           HERMES_PYTHON: ${{ steps.pm.outputs.python-path }}
         run: |
           set -euo pipefail
           bash scripts/run_tests.sh tests/scripts/test_release_nsis_update_fixture.py
-          just js-install-tests
-          openssl_bin=$(command -v openssl)
-          cygpath -w "$(dirname "$openssl_bin")" >> "$GITHUB_PATH"
           node --experimental-strip-types --test tests/install/e2e-assets/nsis-update-edge.test.ts
       - name: Build two full offline installers with an ephemeral test key and no publication credentials
         shell: pwsh
         run: |
           python -m scripts.releases.nsis_update_fixture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The desktop packager replaces workspace node_modules; install the test
+      # workspace only after both bundles have been sealed.
+      - name: Install the desktop driver and preflight its exact entry point
+        shell: bash
+        run: |
+          set -euo pipefail
+          just js-install-tests
+          openssl_bin=$(command -v openssl)
+          cygpath -w "$(dirname "$openssl_bin")" >> "$GITHUB_PATH"
+          node --input-type=module -e "await import('./tests/install/e2e-assets/windows-nsis-update.ts')"
       - name: Run the real OLD to NEW upgrade and corrupted-download rejection
         shell: pwsh
         env:

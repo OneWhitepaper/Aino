@@ -176,4 +176,4 @@ async function main() {
   else throw new Error('Expected OLD driver or automatic NEW observation')
 }
 
-await main()
+if (import.meta.main) { await main() }
