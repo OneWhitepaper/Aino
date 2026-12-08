@@ -9,7 +9,7 @@ import time
 import pytest
 
 from tests.scripts.desktop_update.windows_handoff_support import (
-    MARKER, _creation_time, _protected_pid, _run,
+    MARKER, _live_protected_owner, _run,
 )
 
 
@@ -18,8 +18,8 @@ from tests.scripts.desktop_update.windows_handoff_support import (
 def test_owner_creation_time_is_read_for_system_processes(tmp_path: Path, ct_matches: bool) -> None:
     """A1: a marker naming a SYSTEM/protected pid (a reused pid after a reboot) is judged by its
     real creation time, not treated as live forever because StartTime is access-denied."""
-    owner = _protected_pid()
-    ct = _creation_time(owner) if ct_matches else '1000.000'
+    owner, creation_time = _live_protected_owner()
+    ct = creation_time if ct_matches else '1000.000'
     body = f'{owner}\n{int(time.time())}\nct:{ct}\n'.encode()
     (tmp_path / MARKER).write_bytes(body)
     pid, code, out = _run(tmp_path, '-SelfTestMarker', '-NoMarkerCleanup')

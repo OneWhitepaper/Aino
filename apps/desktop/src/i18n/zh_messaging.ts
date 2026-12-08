@@ -1,5 +1,5 @@
 import { messagingOnboarding } from './messaging-onboarding'
-import type { Translations } from './types'
+import type { MessagingTranslations } from './types_messaging'
 
 export const zhMessaging = {
   qrSetup: messagingOnboarding['zh'],
@@ -324,4 +324,4 @@ export const zhMessaging = {
   restartAgain: '再次重启',
   openLogs: '打开日志',
   restartFailedManualDetail: '请再次尝试重启；若仍然失败，请打开日志并发送诊断信息。'
-} satisfies Translations['messaging']
+} satisfies MessagingTranslations

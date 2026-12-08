@@ -2,10 +2,24 @@ import './approval-mode-menu.css'
 
 import { registryBackendScopeKey } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
+import { computed } from 'nanostores'
 import { useEffect } from 'react'
 
 import type { StatusbarItem } from '@/app/shell/statusbar-controls'
+import { findGroup, findGroupOfPane } from '@/components/pane-shell/tree/model'
+import {
+  $activeTreeGroup,
+  $collapsedTreeSides,
+  $dismissedPanes,
+  $hiddenTreePanes,
+  $layoutTree,
+  isPaneVisible
+} from '@/components/pane-shell/tree/store'
+import { workspaceActivePane, workspaceShownPaneIds } from '@/components/pane-shell/tree/workspace-presentation'
+import { $workspaceMode, $workspaceOwnerKey } from '@/components/pane-shell/workspace-scope'
 import { DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@/components/ui/dropdown-menu'
+import { $registryVersion, registry } from '@/contrib/registry'
+import type { PluginWorkspaceOptions } from '@/contrib/types'
 import { useI18n } from '@/i18n'
 import { AlertCircle, ShieldLock, Terminal } from '@/lib/icons'
 import {
@@ -15,6 +29,57 @@ import {
   setApprovalModeForProfile,
   syncApprovalModeForProfile
 } from '@/store/approval-mode'
+import { $lastApprovalContentPane, isApprovalContentPane } from '@/store/session-focus'
+
+const declaresPerProfileApprovals = (paneId: string): boolean =>
+  (registry.getArea('panes').find(c => c.id === paneId)?.data as Partial<PluginWorkspaceOptions> | undefined)
+    ?.approvalScope === 'per-profile'
+
+// A workspace that declares `approvalScope: 'per-profile'` (a group room) runs several
+// independently gated profiles, so the ambient profile's mode neither describes nor controls it.
+const $showsPerProfileWorkspace = computed(
+  [
+    $activeTreeGroup,
+    $layoutTree,
+    $lastApprovalContentPane,
+    $dismissedPanes,
+    $hiddenTreePanes,
+    $collapsedTreeSides,
+    $registryVersion,
+    $workspaceMode,
+    $workspaceOwnerKey
+  ],
+  (groupId, tree, remembered) => {
+    const activePane = (group: ReturnType<typeof findGroup>) => (group ? workspaceActivePane(group) : undefined)
+    const active = activePane(tree && groupId ? findGroup(tree, groupId) : null)
+    const visible = (paneId?: null | string) => (paneId && isPaneVisible(paneId) ? paneId : undefined)
+
+    // A preview fronting the remembered pane's group covers it without leaving it.
+    const covered = (paneId: null | string) => {
+      if (
+        !paneId ||
+        !tree ||
+        !workspaceShownPaneIds([paneId]).length ||
+        $hiddenTreePanes.get().has(paneId) ||
+        $dismissedPanes.get().has(paneId)
+      ) {
+        return undefined
+      }
+
+      const front = activePane(findGroupOfPane(tree, paneId))
+
+      return front && !isApprovalContentPane(front) && visible(front) ? paneId : undefined
+    }
+
+    const content =
+      (isApprovalContentPane(active) && visible(active)) ||
+      visible(remembered) ||
+      covered(remembered) ||
+      visible(activePane(tree ? findGroupOfPane(tree, 'workspace') : null))
+
+    return Boolean(content && declaresPerProfileApprovals(content))
+  }
+)
 
 interface ApprovalModeOptionsProps {
   disabled?: boolean
@@ -78,6 +143,7 @@ export function useApprovalModeStatusbarItem(
   const copy = t.shell.approvalMode
   const modes = useStore($approvalModes)
   const mode = modes[registryBackendScopeKey(connectionId, profile)] ?? 'smart'
+  const hasProfileTarget = !useStore($showsPerProfileWorkspace)
 
   const labels: Record<ApprovalMode, string> = { manual: copy.manual, smart: copy.smart, off: copy.off }
 
@@ -94,6 +160,19 @@ export function useApprovalModeStatusbarItem(
 
     void syncApprovalModeForProfile(requestGateway, profile, connectionId).catch(() => undefined)
   }, [connectionId, gatewayState, profile, requestGateway, routeIdentity])
+
+  if (!hasProfileTarget) {
+    return {
+      icon: <ShieldLock className="size-3.5 opacity-70" />,
+      id: 'approval-mode',
+      label: copy.perProfile,
+      menuAlign: 'end',
+      menuClassName: 'w-72 p-1',
+      menuContent: <DropdownMenuLabel className="whitespace-normal">{copy.perProfileDescription}</DropdownMenuLabel>,
+      title: copy.perProfileDescription,
+      variant: 'menu'
+    }
+  }
 
   return {
     className: mode === 'off' ? 'approval-mode-trigger-warning' : undefined,

@@ -3113,7 +3113,23 @@ export const zhOverrides = {
     }
   },
 
-  messaging: zhMessaging,
+  messaging: {
+    ...zhMessaging,
+    catalog: {
+      sectionTitle: '可安装',
+      badges: { official: '官方', verified: '已验证' },
+      notInstalled: '未安装',
+      intro: (name: string) => `${name} 是 Hermes 目录中的插件。安装后即启用，然后可在此填写凭据。`,
+      disclosure: '披露：',
+      install: '安装',
+      installing: '正在安装…',
+      installed: (name: string) => `已安装 ${name}`,
+      installedDetail: '填写凭据以完成连接。',
+      installFailed: (name: string) => `无法安装 ${name}`,
+      lazyOff: '插件自动安装已关闭（security.allow_lazy_installs），因此 Hermes 不会在此安装。',
+      runCommand: '在终端中安装：'
+    }
+  },
 
   webhooks: {
     search: '搜索 Webhook…',
@@ -4915,6 +4931,8 @@ export const zhOverrides = {
         })[state] ?? state.replace(/_/g, ' ')
     },
     approvalMode: {
+      perProfile: '按配置档案设置',
+      perProfileDescription: '审批模式按配置档案单独设置。打开对应的机器人或配置档案以更改其模式。',
       title: '如何批准 Aino 的操作？',
       ariaLabel: mode => `审批模式：${mode}`,
       manual: '请求批准',

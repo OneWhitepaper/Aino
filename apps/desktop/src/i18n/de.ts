@@ -3056,6 +3056,22 @@ const deBaseOverrides = {
   messaging: {
     directory: messagingDirectory['de'],
     qrSetup: messagingOnboarding['de'],
+    catalog: {
+      sectionTitle: 'Zum Installieren verfügbar',
+      badges: { official: 'Offiziell', verified: 'Geprüft' },
+      notInstalled: 'Nicht installiert',
+      intro: (name: string) =>
+        `${name} ist ein Plugin aus dem Hermes-Katalog. Die Installation aktiviert es, danach kannst du hier die Zugangsdaten eingeben.`,
+      disclosure: 'Offenlegung:',
+      install: 'Installieren',
+      installing: 'Wird installiert…',
+      installed: (name: string) => `${name} installiert`,
+      installedDetail: 'Gib die Zugangsdaten ein, um es zu verbinden.',
+      installFailed: (name: string) => `${name} konnte nicht installiert werden`,
+      lazyOff:
+        'Automatische Plugin-Installationen sind aus (security.allow_lazy_installs), daher installiert Hermes es nicht von hier.',
+      runCommand: 'Im Terminal installieren:'
+    },
     search: 'Messaging durchsuchen...',
     statusFilter: {
       all: 'Alle',
@@ -3382,7 +3398,8 @@ const deBaseOverrides = {
     fieldDeliver: 'Zustellen an',
     fieldDeliverOnly: 'Nur die Payload zustellen',
     fieldSignature: 'Signatur',
-    fieldSignatureHint: 'Das einzige Signaturschema, das diese Route akzeptiert. GitHub-, GitLab- und Linear-Zustellungen brauchen ihre eigene Festlegung.',
+    fieldSignatureHint:
+      'Das einzige Signaturschema, das diese Route akzeptiert. GitHub-, GitLab- und Linear-Zustellungen brauchen ihre eigene Festlegung.',
     signatureOptions: {
       generic: 'Generisch (mit Zeitstempel)',
       github: 'GitHub',
@@ -3980,7 +3997,8 @@ const deBaseOverrides = {
     wakingProfile: profile => `Wecke ${profile}…`,
     placeholderTo: name => `Nachricht an ${name}, oder / für einen Skill eingeben`,
     switchingProfile: profile => `Wechsel zu ${profile}…`,
-    switchingProfileSlow: 'Verbindung wird noch hergestellt. Nachrichten, die du jetzt sendest, warten und gehen an diesen Agenten.',
+    switchingProfileSlow:
+      'Verbindung wird noch hergestellt. Nachrichten, die du jetzt sendest, warten und gehen an diesen Agenten.',
     switchProfileFailed: profile => `Wechsel zu ${profile} fehlgeschlagen`,
     willSendTo: profile => `Wird an ${profile} gesendet`,
     placeholderStarting: 'Hermes wird gestartet…',
@@ -4123,7 +4141,8 @@ const deBaseOverrides = {
       '/topup': 'Ihr Nous-Guthaben anzeigen und die Abrechnung im Portal verwalten',
       '/platform': 'Eine fehlerhafte Gateway-Plattform pausieren, fortsetzen oder auflisten',
       '/version': 'Hermes-Agent-Version anzeigen',
-      '/debug': 'Debug-Bericht (Versionen, Konfigurationsschlüssel, Fehlerzähler; kein Logtext): zeigt zuerst den Datenschutzhinweis; /debug upload teilt Links',
+      '/debug':
+        'Debug-Bericht (Versionen, Konfigurationsschlüssel, Fehlerzähler; kein Logtext): zeigt zuerst den Datenschutzhinweis; /debug upload teilt Links',
       '/model': 'Modell für diese Session wechseln'
     },
     hotkeyDescs: {
@@ -4807,6 +4826,9 @@ const deBaseOverrides = {
       messagingPlatforms: 'Messaging-Plattformen'
     },
     approvalMode: {
+      perProfile: 'Pro Profil',
+      perProfileDescription:
+        'Genehmigungsmodi werden pro Profil festgelegt. Öffne einen Bot oder ein Profil, um den Modus zu ändern.',
       title: 'Wie soll Aino um Genehmigung bitten?',
       ariaLabel: mode => `Genehmigungsmodus: ${mode}`,
       manual: 'Genehmigung anfragen',

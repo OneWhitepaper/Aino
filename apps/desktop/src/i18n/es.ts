@@ -3049,6 +3049,22 @@ const esBaseOverrides = {
   messaging: {
     directory: messagingDirectory['es'],
     qrSetup: messagingOnboarding['es'],
+    catalog: {
+      sectionTitle: 'Disponibles para instalar',
+      badges: { official: 'Oficial', verified: 'Verificado' },
+      notInstalled: 'No instalado',
+      intro: (name: string) =>
+        `${name} es un plugin del catálogo de Hermes. Al instalarlo se activa y luego puedes introducir sus credenciales aquí.`,
+      disclosure: 'Aviso:',
+      install: 'Instalar',
+      installing: 'Instalando…',
+      installed: (name: string) => `${name} instalado`,
+      installedDetail: 'Introduce sus credenciales para conectarlo.',
+      installFailed: (name: string) => `No se pudo instalar ${name}`,
+      lazyOff:
+        'Las instalaciones automáticas de plugins están desactivadas (security.allow_lazy_installs), así que Hermes no lo instala desde aquí.',
+      runCommand: 'Instálalo desde una terminal:'
+    },
     search: 'Buscar mensajería...',
     statusFilter: {
       all: 'Todos',
@@ -3372,7 +3388,8 @@ const esBaseOverrides = {
     fieldDeliver: 'Entregar a',
     fieldDeliverOnly: 'Entregar solo la carga útil',
     fieldSignature: 'Firma',
-    fieldSignatureHint: 'El único esquema de firma que acepta esta ruta. Las entregas de GitHub, GitLab y Linear necesitan su propio esquema.',
+    fieldSignatureHint:
+      'El único esquema de firma que acepta esta ruta. Las entregas de GitHub, GitLab y Linear necesitan su propio esquema.',
     signatureOptions: {
       generic: 'Genérica (con marca de tiempo)',
       github: 'GitHub',
@@ -4110,7 +4127,8 @@ const esBaseOverrides = {
       '/topup': 'Mostrar tu saldo de Nous y gestionar la facturación en el portal',
       '/platform': 'Pausar, reanudar o listar una plataforma del gateway que falla',
       '/version': 'Mostrar la versión de Hermes Agent',
-      '/debug': 'Informe de depuración (versiones, claves de configuración, recuentos de errores; sin texto de registros): muestra primero el aviso de privacidad; /debug upload comparte enlaces',
+      '/debug':
+        'Informe de depuración (versiones, claves de configuración, recuentos de errores; sin texto de registros): muestra primero el aviso de privacidad; /debug upload comparte enlaces',
       '/model': 'Cambiar el modelo de esta sesión'
     },
     hotkeyDescs: {
@@ -4789,6 +4807,9 @@ const esBaseOverrides = {
       messagingPlatforms: 'Plataformas de mensajería'
     },
     approvalMode: {
+      perProfile: 'Por perfil',
+      perProfileDescription:
+        'El modo de aprobación se configura por perfil. Abre un bot o perfil para cambiar su modo.',
       title: '¿Cómo debe Aino pedir aprobación?',
       ariaLabel: mode => `Modo de aprobación: ${mode}`,
       manual: 'Pedir aprobación',

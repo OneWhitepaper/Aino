@@ -14,7 +14,9 @@ commands package the current desktop build; they do not stage a fresh runtime.
 | Linux x64 / ARM64 | AppImage candidates built on canary tags as unpublished diagnostics; local DEB/RPM repackaging | External replacement; automated Linux release publication remains disabled |
 
 The MSIX manifest targets Windows 10 22H2 (`10.0.19045.0`) and Windows 11.
-The source-script Windows support range is separate from this package floor.
+The macOS bundle requires macOS 13 Ventura (`13.0`) or later on Apple Silicon
+or Intel (Electron 44 dropped macOS 11/12). The source-script support ranges
+(`install.ps1` / `install.sh`) are separate from these package floors.
 Windows desktop packaging uses MSIX, not NSIS or MSI.
 
 Aino's unsigned Windows download reuses the bundle builder with `--windows-zip`.
@@ -441,12 +443,11 @@ notarization. The existing after-sign hook owns submission and stapling.
 Publication checks signatures, the stapled ticket, and Gatekeeper assessment.
 Unsigned local builds do not satisfy these gates.
 
-The DMG container is signed separately through electron-builder's `dmg.sign`.
-The existing notarization hook also runs at `artifactBuildCompleted`: it
-submits and staples the signed DMG, checks Gatekeeper, then generates its
-blockmap and update metadata. `dmg.writeUpdateInfo` is disabled only to defer
-that first blockmap until the final bytes exist. Without Apple credentials,
-local builds still get blockmaps but do not satisfy publication gates.
+The `artifactBuildCompleted` hook signs the DMG container with the same
+Developer ID identity as the app, using a secure timestamp. It then notarizes
+and staples the container, checks Gatekeeper, and refreshes the blockmap and
+update metadata from the final bytes. Without Apple credentials, local builds
+do not satisfy publication gates.
 For standalone DMG notarization, sign the image before submitting it, then
 staple and validate the accepted image. Signing an already stapled image
 invalidates that ticket; submit the changed image again. Check the container

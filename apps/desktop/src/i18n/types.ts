@@ -2683,7 +2683,22 @@ export interface UpstreamTranslations extends NoticeTranslations {
     }
   }
 
-  messaging: MessagingTranslations
+  messaging: MessagingTranslations & {
+    catalog: {
+      sectionTitle: string
+      badges: { official: string; verified: string }
+      notInstalled: string
+      intro: (name: string) => string
+      disclosure: string
+      install: string
+      installing: string
+      installed: (name: string) => string
+      installedDetail: string
+      installFailed: (name: string) => string
+      lazyOff: string
+      runCommand: string
+    }
+  }
 
   webhooks: {
     search: string
@@ -4027,6 +4042,8 @@ export interface UpstreamTranslations extends NoticeTranslations {
       state: (state: string) => string
     }
     approvalMode: {
+      perProfile: string
+      perProfileDescription: string
       title: string
       ariaLabel: (mode: string) => string
       manual: string

@@ -1,5 +1,5 @@
 import { messagingOnboarding } from './messaging-onboarding'
-import type { Translations } from './types'
+import type { MessagingTranslations } from './types_messaging'
 
 export const enMessaging = {
   qrSetup: messagingOnboarding['en'],
@@ -252,4 +252,4 @@ export const enMessaging = {
     }
   },
   platformIntro: {}
-} satisfies Translations['messaging']
+} satisfies MessagingTranslations

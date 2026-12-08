@@ -921,6 +921,14 @@ def test_windows_install_update_dispatch_alone_sets_strict():
     assert "workflow_dispatch" in _on(_yaml(".github/workflows/windows-install-update-e2e.yml"))
 
 
+def test_windows_install_update_runs_every_journey_file():
+    """One job per journey file: across the planned matrix, every test file of the suite runs."""
+    jobs = _run_workflow(".github/workflows/windows-install-update-e2e.yml", inputs={})
+    selected = _selected_test_files(jobs["install-update"], "Run Windows install + update E2E")
+    suite = _REPO / "tests/e2e/core/windows_update"
+    assert selected == {p.relative_to(_REPO).as_posix() for p in suite.rglob("test_*.py")}
+
+
 def test_run_tests_forwards_the_strict_switch():
     """run_tests.sh starts pytest under `env -i`: an unlisted variable never arrives."""
     text = (_REPO / "scripts/run_tests.sh").read_text(encoding="utf-8-sig")

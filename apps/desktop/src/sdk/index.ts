@@ -43,7 +43,7 @@ import {
 } from '@/components/pane-shell/workspace-scope'
 import { onGatewayEvent } from '@/contrib/events'
 import { registry } from '@/contrib/registry'
-import type { WorkspaceMode } from '@/contrib/types'
+import type { PluginWorkspaceOptions, WorkspaceMode } from '@/contrib/types'
 import { deleteProfile, getLogs, getStatus, hermesApi, type HermesGateway } from '@/hermes'
 import { translateNow } from '@/i18n'
 import { traceIdentityChange } from '@/lib/identity-trace'
@@ -546,6 +546,15 @@ async function awaitProfileActivation(
   // race has settled is already handled and cannot escape as an unhandled
   // rejection. An explicit `activation.catch()` here was dead code - verified
   // by mutation: removing it changed no test outcome.
+}
+
+interface AinoWorkspaceOptions extends PluginWorkspaceOptions {
+  /** Existing pane chrome: the workspace owns its icon and live label. */
+  tabLead?: () => ReactNode
+  tabTitle?: () => ReactNode
+  tabTitleText?: () => string
+  tabPresentation?: 'conversation'
+  workspaceScope?: WorkspacePaneScope
 }
 
 export const host = {
@@ -1143,24 +1152,7 @@ export const host = {
    *  fires `onClose`. Feature-detect on older desktops
    *  (`typeof host.openWorkspace === 'function'`) and keep an in-panel
    *  fallback. */
-  openWorkspace: (
-    id: string,
-    options: {
-      dock?: { before?: null | string; pane: string; pos: 'bottom' | 'center' | 'left' | 'right' | 'top' }
-      headerVeto?: boolean
-      minWidth?: string
-      onClose?: () => void
-      render: () => ReactNode
-      /** Existing pane chrome: the workspace owns its icon and live label. */
-      tabLead?: () => ReactNode
-      tabTitle?: () => ReactNode
-      tabTitleText?: () => string
-      tabPresentation?: 'conversation'
-      workspaceScope?: WorkspacePaneScope
-      title?: string
-      uncloseable?: boolean
-    }
-  ): (() => void) => {
+  openWorkspace: (id: string, options: AinoWorkspaceOptions): (() => void) => {
     const key = (id ?? '').trim()
 
     if (!key || typeof options?.render !== 'function') {
@@ -1172,6 +1164,7 @@ export const host = {
     const dispose = registry.register({
       area: 'panes',
       data: {
+        approvalScope: options.approvalScope,
         // The session-tile shape: a full workspace surface docked beside main,
         // closeable so it keeps its tab when it lands in a zone of its own.
         dock: options.dock ?? { pane: 'workspace', pos: 'center' },

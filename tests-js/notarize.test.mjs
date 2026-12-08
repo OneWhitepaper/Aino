@@ -5,6 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, test, vi } from 'vitest'
 import notarize, { runCommand } from '../apps/desktop/scripts/notarize.mjs'
+import notarizeDmg from '../apps/desktop/scripts/notarize-dmg.mjs'
+import { createMacSigner } from '../apps/desktop/scripts/mac-sign.mjs'
 
 const submissionId = '00000000-0000-4000-8000-000000000001'
 const missingTicket = () => Object.assign(new Error('CloudKit query for Hermes.app failed due to "Record not found".\nThe staple and validate action failed! Error 65.'), { code: 65 })
@@ -29,14 +31,20 @@ function fixture() {
   }
 }
 
+async function signedPackager(f) {
+  const packager = { helper: { getOptionsForFile: async () => () => ({}) } }
+  const sign = createMacSigner({ ignore: () => false }, { env: {}, sign: async () => {} })
+  await sign({ app: path.join(f.root, 'Hermes.app'), platform: 'darwin', type: 'distribution',
+    identity: 'fixture Developer ID', keychain: null }, packager)
+  return packager
+}
+
 test('DMG completion notarizes final signed bytes before emitting blockmap and feed metadata', async () => {
   const f = fixture()
   const file = path.join(f.root, 'Aino.dmg')
-  const emitted = []
   const calls = []
   writeFileSync(file, 'signed image fixture')
-  const event = { file, target: { name: 'dmg' }, safeArtifactName: 'Aino.dmg', isWriteUpdateInfo: false,
-    packager: { emitArtifactBuildCompleted: async value => { emitted.push(value) } } }
+  const event = { file, target: { name: 'dmg' }, isWriteUpdateInfo: true, packager: await signedPackager(f) }
   const run = async (command, args) => {
     calls.push([command, ...args])
     if (args[0] === 'notarytool') return { stdout: JSON.stringify({ id: submissionId, status: 'Accepted' }) }
@@ -44,41 +52,38 @@ test('DMG completion notarizes final signed bytes before emitting blockmap and f
     return { stdout: '', stderr: '' }
   }
   try {
-    await notarize(event, { run, env: f.environments[0], log: () => {} })
+    await notarizeDmg(event, { run, env: f.environments[0], log: () => {} })
     expect(calls.map(c => c[0] === 'xcrun' ? c.slice(1, 3).join(' ') : c[0])).toEqual([
-      'codesign', 'notarytool submit', 'stapler staple', 'stapler validate', 'spctl'
+      'codesign', 'codesign', 'notarytool submit', 'stapler staple', 'codesign', 'stapler validate', 'spctl'
     ])
-    expect(calls[1]).toContain(file)
+    expect(calls[2]).toContain(file)
     const bytes = readFileSync(file)
     expect(bytes.toString()).toBe('signed image fixture plus accepted ticket')
     expect(event.updateInfo).toEqual({ size: 41, sha512: createHash('sha512').update(bytes).digest('base64') })
     expect(event.isWriteUpdateInfo).toBe(true)
-    expect(emitted).toHaveLength(1)
-    expect(emitted[0].file).toBe(file + '.blockmap')
     const blockmap = JSON.parse(gunzipSync(readFileSync(file + '.blockmap')))
     expect(blockmap.files[0].sizes.reduce((sum, n) => sum + n, 0)).toBe(41)
   } finally { f.cleanup() }
 })
 
-test('DMG rejection does not emit update metadata; credential-free local images still get a blockmap', async () => {
+test('DMG rejection leaves update metadata untouched; unsigned local images remain unchanged', async () => {
   const f = fixture()
   const file = path.join(f.root, 'Aino.dmg')
-  const emitted = []
   writeFileSync(file, 'local image')
-  const event = { file, target: { name: 'dmg' }, packager: { emitArtifactBuildCompleted: async e => emitted.push(e) } }
+  const event = { file, target: { name: 'dmg' }, isWriteUpdateInfo: true, packager: await signedPackager(f) }
   try {
     const run = async (_command, args) => {
       if (args[0] === 'notarytool' && args[1] === 'submit') return { stdout: JSON.stringify({ id: submissionId, status: 'Invalid' }) }
       return { stdout: 'rejected fixture', stderr: '' }
     }
-    await expect(notarize(event, { run, env: f.environments[0], log: () => {} })).rejects.toThrow('Invalid')
-    expect(emitted).toEqual([])
+    await expect(notarizeDmg(event, { run, env: f.environments[0], log: () => {} })).rejects.toThrow('Invalid')
     expect(event.updateInfo).toBeUndefined()
-    await notarize(event, { env: {}, log: () => {}, run: async () => { throw new Error('No credential-free native calls') } })
-    expect(event.updateInfo.size).toBe(11)
-    expect(emitted).toHaveLength(1)
-    await notarize({ ...event, file: file + '.blockmap', target: { name: 'dmg' } }, { env: {} })
-    expect(emitted).toHaveLength(1)
+    expect(existsSync(file + '.blockmap')).toBe(false)
+    const unsignedEvent = { ...event, packager: {} }
+    await notarizeDmg(unsignedEvent, { env: {}, log: () => {}, run: async () => { throw new Error('No credential-free native calls') } })
+    expect(unsignedEvent.updateInfo).toBeUndefined()
+    expect(existsSync(file + '.blockmap')).toBe(false)
+    await notarizeDmg({ ...event, file: file + '.blockmap' }, { env: {} })
   } finally { f.cleanup() }
 })
 

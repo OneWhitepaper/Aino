@@ -53,7 +53,6 @@ function mustStoreMsix(value) {
 // with the .appinstaller generator so the manifest and the App Installer can
 // never drift (see scripts/msix-shared.mjs).
 const { OUT_OF_STORE_PUBLISHER, channelBuildRequest, stageChannelManifest } = require('../../scripts/msix-shared.mjs')
-const { macIconResource } = require('./scripts/mac-icon.cjs')
 const channelRequest = channelBuildRequest()
 
 /** @typedef {import("app-builder-lib").Configuration} Configuration */
@@ -124,10 +123,10 @@ module.exports = {
   // rewritten file (#105629). afterPack keeps the signing/payload work.
   afterExtract: 'scripts/after-extract.mjs',
   afterPack: 'scripts/after-pack.mjs',
-  ...(process.platform === 'darwin' ? {
-    afterSign: 'scripts/notarize.mjs',
-    artifactBuildCompleted: 'scripts/notarize.mjs'
-  } : {}),
+  // dmg-builder's dmg.sign omits --timestamp and pre-dates stapling; artifactBuildCompleted signs, notarizes, staples, and refreshes blockmap/feed bytes before artifactCreated fires.
+  ...(process.platform === 'darwin'
+    ? { afterSign: 'scripts/notarize.mjs', artifactBuildCompleted: 'scripts/notarize-dmg.mjs' }
+    : {}),
   extraResources: [
     {
       from: 'build/install-stamp.json',
@@ -203,10 +202,8 @@ module.exports = {
     })
   },
   dmg: {
-    // The app signature does not cover the downloadable disk-image container.
-    sign: true,
-    // The artifact hook emits the blockmap and feed data after container stapling.
-    writeUpdateInfo: false,
+    // The artifact hook owns container signing; dmg-builder omits the secure timestamp.
+    sign: false,
     // Avoid the failing optional APFS shrink pass; keep compressed conversion.
     shrink: false,
     // Use the Aino icon and neutral background for the installer volume.

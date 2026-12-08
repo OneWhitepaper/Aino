@@ -450,6 +450,8 @@ export const arChrome = {
       messagingPlatforms: 'منصات المراسلة'
     },
     approvalMode: {
+      perProfile: 'حسب الملف الشخصي',
+      perProfileDescription: 'يُضبط وضع الموافقة لكل ملف شخصي على حدة. افتح بوتًا أو ملفًا شخصيًا لتغيير وضعه.',
       title: 'كيف يطلب Aino موافقتك؟',
       ariaLabel: mode => `وضع الموافقة: ${mode}`,
       manual: 'طلب موافقتي',

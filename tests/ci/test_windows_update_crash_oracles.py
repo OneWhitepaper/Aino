@@ -4,6 +4,7 @@ update was what the cell claims."""
 
 import importlib
 import inspect
+import json
 import os
 import shlex
 import subprocess

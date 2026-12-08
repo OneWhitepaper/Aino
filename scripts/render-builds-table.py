@@ -53,9 +53,19 @@ from urllib.parse import quote
 # Direct-script invocation starts with scripts/, not the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.releases import handoff, job_groups, r2, semver, stable, versioning
-from scripts.releases.desktop_targets import TARGETS as DESKTOP_TARGETS
+from hermes_platform.resolver import locate_command
+from scripts.releases import handoff, job_groups, r2, stable, versioning
 from scripts.releases.channel_releases import product_identity
+from scripts.releases.desktop_targets import TARGETS as DESKTOP_TARGETS
+from scripts.releases.downloads_page import (
+    _bundle_env_html,
+    _link,
+    _page,
+    _table,
+    smoke_html,
+    smoke_markdown,
+    supersedes,
+)
 
 MARKER = "<!-- HERMES_BUILDS_TABLE -->"
 END_MARKER = "<!-- /HERMES_BUILDS_TABLE -->"
@@ -131,6 +141,46 @@ def table_rows(assets_by_app: dict) -> list[tuple[str, list[tuple[str, str, str,
     return sections
 
 
+def filter_names_for_version(names: list[str], version: str) -> list[str]:
+    """Table-shaped names whose embedded version equals `version` (exact, not prefix).
+
+    Matches on the basename (keys carry the releases/tag/<tag>/ prefix) and
+    returns the full keys.
+    """
+    out = []
+    for name in names:
+        base = name.rsplit("/", 1)[-1]
+        m = _ASSET_RE.match(base)
+        if m and m.group("version") == version:
+            out.append(name)
+    return out
+
+
+# Downloadable assets a commit claim stages in its archive: matches _COMMIT_EXPECTED so the
+# Stable Release commit page keeps every downloadable artifact the legacy commit page listed
+# (including universal .msixbundle, macOS .zip and Termux .deb, which _ASSET_RE omits).
+_COMMIT_CLAIM_ASSETS = (
+    ("Windows", "Universal (x64 + arm64)", "MSIXBUNDLE", r"^" + _BUNDLED_PATTERN + r"-[^-]+-win\.msixbundle$"),
+    ("Windows", "x86 (64-bit)", "MSIX", r"^" + _BUNDLED_PATTERN + r"-[^-]+-win-x64\.msix$"),
+    ("Windows", "ARM (arm64 / aarch64)", "MSIX", r"^" + _BUNDLED_PATTERN + r"-[^-]+-win-arm64\.msix$"),
+    ("macOS", "Apple Silicon (M-series)", "DMG", r"^" + _BUNDLED_PATTERN + r"-[^-]+-mac-arm64\.dmg$"),
+    ("macOS", "Apple Silicon (M-series)", "ZIP", r"^" + _BUNDLED_PATTERN + r"-[^-]+-mac-arm64\.zip$"),
+    ("macOS", "Intel", "DMG", r"^" + _BUNDLED_PATTERN + r"-[^-]+-mac-x64\.dmg$"),
+    ("macOS", "Intel", "ZIP", r"^" + _BUNDLED_PATTERN + r"-[^-]+-mac-x64\.zip$"),
+    ("Termux (Android)", "ARM64 (aarch64)", ".deb", r"^.*\.deb$"),
+)
+
+
+def commit_claim_rows(names: list[str]) -> list[tuple[str, str, str, str]]:
+    """[(platform label, arch label, kind label, full object key)] for staged commit-claim files."""
+    rows: list[tuple[str, str, str, str]] = []
+    for platform, arch, kind, pattern in _COMMIT_CLAIM_ASSETS:
+        matched = sorted(key for key in names if re.fullmatch(pattern, key.rsplit("/", 1)[-1]))
+        for key in matched:
+            rows.append((platform, arch, kind, key))
+    return rows
+
+
 def render_tables(assets_by_app: dict, base_url: str,
                   incomplete_jobs: list[str] | None = None,
                   run_url: str | None = None, *, smoke_results: dict | None = None) -> str:
@@ -167,21 +217,6 @@ def render_pending(run_url: str) -> str:
     )
 
 
-def filter_names_for_version(names: list[str], version: str) -> list[str]:
-    """Table-shaped names whose embedded version equals `version` (exact, not prefix).
-
-    Matches on the basename (keys carry the releases/tag/<tag>/ prefix) and
-    returns the full keys.
-    """
-    out = []
-    for name in names:
-        base = name.rsplit("/", 1)[-1]
-        m = _ASSET_RE.match(base)
-        if m and m.group("version") == version:
-            out.append(name)
-    return out
-
-
 # ---------------------------------------------------------------------------
 # Commit-build summary: every expected binary of a commit run, built or not.
 # ---------------------------------------------------------------------------
@@ -215,31 +250,6 @@ _COMMIT_JOBS = {
     "darwin-x64": "build-darwin-x64", "darwin-arm64": "build-darwin-arm64",
     "windows-universal": "assemble-win32-bundle", "termux": "termux-deb",
 }
-
-
-_SMOKE_SCOPE = (
-    "Download availability is independent of smoke status. Each result covers all native legs "
-    "in that format group. Linux AppImages and unsigned Store envelopes are not install-smoked. "
-    "No-upload dry tags have no download handoff and are not smoke-qualified."
-)
-
-
-def smoke_rows(results: dict | None) -> list[tuple[str, str]]:
-    statuses = {"success": "Passed", "failure": "Failed", "cancelled": "Cancelled", "skipped": "Not run"}
-    return [(label, statuses.get((results or {}).get(job, {}).get("result"), "Not run (no result)"))
-            for job, label in stable.SMOKE_JOBS.items()]
-
-
-def smoke_markdown(results: dict | None) -> str:
-    return ("### Native install/chat smoke\n\n" + _SMOKE_SCOPE
-            + "\n\n| Packages | Smoke status |\n|---|---|\n"
-            + "\n".join(f"| {label} | {status} |" for label, status in smoke_rows(results)))
-
-
-def smoke_html(results: dict | None) -> list[str]:
-    return ["<h2>Native install/chat smoke</h2>", f"<p>{html.escape(_SMOKE_SCOPE)}</p>",
-            *_table(("Packages", "Smoke status"),
-                    [[html.escape(label), html.escape(status)] for label, status in smoke_rows(results)])]
 
 
 def commit_expected_rows(names: list[str],
@@ -372,86 +382,6 @@ def incomplete_release_jobs(release_needs_json: str | None) -> list[str]:
         return ["workflow results unavailable"]
 
 
-# ---------------------------------------------------------------------------
-# Bucket pages: the same rows as the tables, served from the download origin
-# ---------------------------------------------------------------------------
-
-_PAGE_STYLE = (
-    "body{font:15px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;margin:2rem auto;"
-    "max-width:54rem;padding:0 1rem;color:#1a1a1a;background:#fff}"
-    "h1{font-size:1.4rem}h2{font-size:1.05rem;margin-top:1.75rem}"
-    "p{color:#444}table{border-collapse:collapse;width:100%}"
-    "th,td{text-align:left;padding:.45rem .6rem;border-bottom:1px solid #dcdcdc}"
-    "th{font-weight:600}a{color:#0a58ca}code{font-size:.95em;white-space:pre-wrap;overflow-wrap:anywhere}"
-)
-
-# The record a channel page keeps of the release it describes; the write
-# guard reads it back so an older tag re-run never regresses the page.
-_BUILD_META_RE = re.compile(r'<meta name="hermes-build" content="([^"]*)"')
-
-
-def _page(title: str, build: str, body: list[str]) -> str:
-    return (
-        '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f'<meta name="hermes-build" content="{html.escape(build, quote=True)}">\n'
-        f"<title>{html.escape(title)}</title>\n<style>{_PAGE_STYLE}</style>\n</head>\n<body>\n"
-        + "\n".join(body)
-        + "\n</body>\n</html>\n"
-    )
-
-
-def _table(headers: tuple[str, ...], rows: list[list[str]]) -> list[str]:
-    head = "".join(f"<th>{html.escape(name)}</th>" for name in headers)
-    body = ["<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows]
-    return [f"<table>\n<thead><tr>{head}</tr></thead>\n<tbody>", *body, "</tbody>\n</table>"]
-
-
-def _link(url: str) -> str:
-    return f'<a href="{html.escape(url, quote=True)}">'
-
-
-def _bundle_env_html(bundle_env: dict[str, str | None] | None) -> list[str]:
-    """The explicit bundle defaults a commit build baked in, or nothing when there were none."""
-    if not bundle_env:
-        return []
-    from scripts.releases.bundle_env import validate
-
-    return [
-        "<h2>Bundle environment</h2>",
-        "<p>Explicit non-secret desktop bundle overrides only. Runtime values override defaults; "
-        "Unset always removes the variable. String values use JSON notation.</p>",
-        *_table(("Variable", "Value / action"), [
-            [f"<code>{html.escape(key)}</code>", "Unset" if value is None else
-             f"<code>{html.escape(json.dumps(value, ensure_ascii=False))}</code>"]
-            for key, value in sorted(validate(bundle_env).items())
-        ]),
-    ]
-
-
-# Downloadable assets a commit claim stages in its archive: matches _COMMIT_EXPECTED so the
-# Stable Release commit page keeps every downloadable artifact the legacy commit page listed
-# (including universal .msixbundle, macOS .zip and Termux .deb, which _ASSET_RE omits).
-_COMMIT_CLAIM_ASSETS = (
-    ("Windows", "Universal (x64 + arm64)", "MSIXBUNDLE", r"^HermesBundled-[^-]+-win\.msixbundle$"),
-    ("Windows", "x86 (64-bit)", "MSIX", r"^HermesBundled-[^-]+-win-x64\.msix$"),
-    ("Windows", "ARM (arm64 / aarch64)", "MSIX", r"^HermesBundled-[^-]+-win-arm64\.msix$"),
-    ("macOS", "Apple Silicon (M-series)", "DMG", r"^HermesBundled-[^-]+-mac-arm64\.dmg$"),
-    ("macOS", "Apple Silicon (M-series)", "ZIP", r"^HermesBundled-[^-]+-mac-arm64\.zip$"),
-    ("Termux (Android)", "ARM64 (aarch64)", ".deb", r"^.*\.deb$"),
-)
-
-
-def commit_claim_rows(names: list[str]) -> list[tuple[str, str, str, str]]:
-    """[(platform label, arch label, kind label, full object key)] for staged commit-claim files."""
-    rows: list[tuple[str, str, str, str]] = []
-    for platform, arch, kind, pattern in _COMMIT_CLAIM_ASSETS:
-        matched = sorted(key for key in names if re.fullmatch(pattern, key.rsplit("/", 1)[-1]))
-        for key in matched:
-            rows.append((platform, arch, kind, key))
-    return rows
-
-
 def render_commit_claim_tables(names: list[str], base_url: str, *,
                                smoke_results: dict | None = None) -> str:
     """Markdown download table for a commit claim's step summary (every staged downloadable asset)."""
@@ -570,37 +500,6 @@ def render_commit_page(commit: str, names: list[str], base_url: str,
     return _page(f"{_PRODUCT_NAME} commit build {commit[:12]}", commit, body)
 
 
-def recorded_build(page: str | None) -> str | None:
-    """The release tag or commit a page in the bucket describes."""
-    match = _BUILD_META_RE.search(page or "")
-    return (match.group(1) or None) if match else None
-
-
-def supersedes(existing_page: str | None, tag: str) -> bool:
-    """Whether `tag` may replace the channel page.
-
-    Channel pages are mutable pointers: a re-run of an OLDER tag must not
-    regress the page a newer release already published (the release body
-    cannot regress — each tag owns its own release). Ordering uses the same
-    semver authority the feeds do; an absent or unreadable record is written,
-    because the new page is then the best available information.
-    """
-    recorded = recorded_build(existing_page)
-    if not recorded:
-        return True
-    from hermes_cli.update_channel import canary_timestamp, published_canary_timestamp
-    recorded_stamp = published_canary_timestamp(recorded)
-    tag_stamp = canary_timestamp(tag)
-    if (recorded_stamp is not None) != (tag_stamp is not None):
-        return False
-    if tag_stamp is not None:
-        return recorded_stamp <= tag_stamp
-    try:
-        return semver.compare(recorded.lstrip("v"), tag.lstrip("v")) <= 0
-    except ValueError:
-        return True
-
-
 def write_page(key: str, page: str, base_url: str) -> str:
     """PUT one page object at `key` (a FULL key, no tag archive) and return
     its public URL. Mutable: the page is replaced by each build of its own
@@ -669,17 +568,16 @@ def splice(body: str, block: str) -> str:
 def render_channel_summary(manifest: dict) -> str:
     request = manifest["request"]
     rows = []
-    for platform in ("darwin", "win32"):
-        for arch in ("arm64", "x64"):
-            selected = [row for row in manifest["packages"] if row["platform"] == platform
-                        and row["arch"] == arch and row["variant"] == "bundled"]
-            label = f"{platform} {arch}"
-            if len(selected) != 1:
-                rows.append(f"| {label} | Unavailable | — |")
-                continue
-            item = selected[0]
-            url = r2.public_url_for(request["publicBase"], item["artifact"]["key"])
-            rows.append(f"| {label} | {item['version']} | [Download]({url}) |")
+    for platform, arch in DESKTOP_TARGETS:
+        selected = [row for row in manifest["packages"] if row["platform"] == platform
+                    and row["arch"] == arch and row["variant"] == "bundled"]
+        label = f"{platform} {arch}"
+        if len(selected) != 1:
+            rows.append(f"| {label} | Unavailable | — |")
+            continue
+        item = selected[0]
+        url = r2.public_url_for(request["publicBase"], item["artifact"]["key"])
+        rows.append(f"| {label} | {item['version']} | [Download]({url}) |")
     return (f"## Channel `{request['channel']}` build `{request['buildId']}`\n\n"
             f"Source `{request['commit']}` ({request['sourceVersion']}); sequence {request['sequence']}.\n\n"
             "| Native package | Version | Download |\n|---|---|---|\n" + "\n".join(rows) + "\n")
@@ -866,8 +764,10 @@ def main() -> int:
         return _finish_commit_build(args, parser, archive, block, names)
 
     # Keep the per-tag diagnostic page even when GitHub cannot supply a draft.
+    # Resolved through PATH and PATHEXT: Windows' CreateProcess would only ever look for gh.exe.
+    gh = locate_command("gh").command or ("gh",)
     view = subprocess.run(
-        ["gh", "release", "view", args.tag, "--repo", args.repo,
+        [*gh, "release", "view", args.tag, "--repo", args.repo,
          "--json", "body"],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         check=False,
@@ -889,7 +789,7 @@ def main() -> int:
         return 0
 
     edit = subprocess.run(
-        ["gh", "release", "edit", args.tag, "--repo", args.repo,
+        [*gh, "release", "edit", args.tag, "--repo", args.repo,
          "--notes-file", "-"],
         input=new_body, capture_output=True, text=True, encoding="utf-8",
         errors="replace",

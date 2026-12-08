@@ -1873,6 +1873,22 @@ const jaBaseOverrides = {
   messaging: {
     directory: messagingDirectory['ja'],
     qrSetup: messagingOnboarding['ja'],
+    catalog: {
+      sectionTitle: 'インストール可能',
+      badges: { official: '公式', verified: '検証済み' },
+      notInstalled: '未インストール',
+      intro: (name: string) =>
+        `${name} は Hermes カタログのプラグインです。インストールすると有効になり、ここで認証情報を入力できます。`,
+      disclosure: '開示:',
+      install: 'インストール',
+      installing: 'インストール中…',
+      installed: (name: string) => `${name} をインストールしました`,
+      installedDetail: '認証情報を入力して接続してください。',
+      installFailed: (name: string) => `${name} をインストールできませんでした`,
+      lazyOff:
+        'プラグインの自動インストールがオフ (security.allow_lazy_installs) のため、ここからはインストールしません。',
+      runCommand: 'ターミナルでインストール:'
+    },
     search: 'メッセージングを検索...',
     statusFilter: {
       all: 'すべて',
@@ -2741,7 +2757,8 @@ const jaBaseOverrides = {
       '/topup': 'Nous の残高を表示し、請求を管理',
       '/platform': '問題のあるゲートウェイプラットフォームを一時停止、再開、一覧表示',
       '/version': 'Hermes Agent のバージョンを表示',
-      '/debug': 'デバッグレポート（バージョン、設定キー名、エラー件数。ログ本文なし）: まずプライバシー通知を表示し、/debug upload でリンクを共有',
+      '/debug':
+        'デバッグレポート（バージョン、設定キー名、エラー件数。ログ本文なし）: まずプライバシー通知を表示し、/debug upload でリンクを共有',
       '/model': 'このセッションのモデルを切り替え'
     },
     hotkeyDescs: {
@@ -3349,6 +3366,9 @@ const jaBaseOverrides = {
       messagingPlatforms: 'メッセージングプラットフォーム'
     },
     approvalMode: {
+      perProfile: 'プロファイルごと',
+      perProfileDescription:
+        '承認モードはプロファイルごとに設定されます。変更するには、対象のボットまたはプロファイルを開いてください。',
       title: 'Aino の操作をどのように承認しますか？',
       ariaLabel: mode => `承認モード: ${mode}`,
       manual: '承認を求める',

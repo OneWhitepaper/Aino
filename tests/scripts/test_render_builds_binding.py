@@ -1,6 +1,8 @@
 """Commit rows bind a literal producer's receipt, not merely object names."""
 import pytest
 
+from scripts.releases.channel_releases import product_identity
+from scripts.releases.downloads_page import recorded_build
 from tests.scripts.test_render_builds_publication import rbt
 
 SHA = 'a' * 40
@@ -33,7 +35,7 @@ def test_commit_row_binding_faults(listed, objects, state, diagnostic):
         assert diagnostic in output
         assert ('https://cdn.example/' + PREFIX + PACKAGE in output) == (state == 'built')
         assert 'Store-' not in output
-    assert rbt.recorded_build(page) == SHA
+    assert recorded_build(page) == SHA
     assert 'Bundle environment' not in page
 
 
@@ -67,3 +69,17 @@ def test_download_survives_smoke_failure_without_claiming_acceptance(state, stat
     missing = rbt.render_commit_summary([], 'https://cdn.example', SHA, {},
                                        failed_legs=['assemble-win32-bundle'])
     assert 'failed: assemble-win32-bundle' in missing
+
+
+def test_commit_claim_lists_branded_artifacts_on_both_macos_architectures():
+    tag = "commit.20261125T000000Z-v1.2.3"
+    product = product_identity("v1.2.3")["artifactNamePascal"]
+    prefix = f"releases/tag/{tag}/"
+    files = [f"{prefix}{product}-1.2.3-mac-{arch}.{ext}"
+             for arch in ("arm64", "x64") for ext in ("dmg", "zip")]
+    files.append(f"{prefix}{product}-1.2.3-win.msixbundle")
+    markdown = rbt.render_commit_claim_tables(files, "https://cdn.example")
+    page = rbt.render_page(tag, {}, "https://cdn.example", commit=SHA, commit_files=files)
+    for output in (markdown, page):
+        assert all(f"https://cdn.example/{key}" in output for key in files)
+        assert "Intel" in output

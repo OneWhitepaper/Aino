@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/i18n'
 import { $changeEventsAvailable, $pairingChangeTick, $platformsChangeTick } from '@/store/live-sync'
+import { $connection } from '@/store/session'
 import { $settingsScopeOverride } from '@/store/settings-scope'
 import type { MessagingPlatformInfo } from '@/types/hermes'
 
@@ -28,6 +29,7 @@ const startTelegramOnboarding = vi.fn()
 const getTelegramOnboardingStatus = vi.fn()
 const applyTelegramOnboarding = vi.fn()
 const notify = vi.fn()
+const installMessagingCatalogPlatform = vi.fn()
 const connectMessagingPlatform = vi.fn()
 const startMessagingOnboarding = vi.fn()
 const cancelMessagingOnboarding = vi.fn()
@@ -43,6 +45,8 @@ vi.mock('@/hermes', () => ({
     approvePairing(platformId, requestId, profile),
   getMessagingPlatforms: (profile?: null | string) => getMessagingPlatforms(profile),
   getPairing: (profile?: null | string) => getPairing(profile),
+  installMessagingCatalogPlatform: (name: string, profile?: null | string) =>
+    installMessagingCatalogPlatform(name, profile),
   getProfiles: vi.fn(async () => ({ profiles: [] })),
   revokePairing: (platformId: string, userId: string, profile?: null | string) =>
     revokePairing(platformId, userId, profile),
@@ -77,7 +81,8 @@ vi.mock('@/lib/external-link', () => ({
 
 vi.mock('@/store/notifications', () => ({
   notify: (notification: unknown) => notify(notification),
-  notifyError: vi.fn()
+  notifyError: vi.fn(),
+  resetNotifications: vi.fn()
 }))
 
 vi.mock('@/store/system-actions', async () => {
@@ -725,6 +730,75 @@ describe('MessagingView restart banner', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Restart now' })).toBeNull())
     expect(runGatewayRestart).toHaveBeenCalledTimes(2)
   })
+
+  it.each([
+    ['the gateway applied it live', { applied: true, state: 'connected' }, false],
+    ['the gateway could not build the adapter', { applied: false, detail: 'no adapter', state: 'unavailable' }, true]
+  ])('asks for a restart after a save only when %s says so', async (_label, live, wantsRestart) => {
+    // The running gateway answers for every profile (the default one included); `hot_served`
+    // stays unset as an older backend would leave it, so only `live` decides.
+    getMessagingPlatforms.mockResolvedValue({ platforms: [platform({ env_vars: [tokenField] })] })
+    updateMessagingPlatform.mockResolvedValue({ live, needs_activation: true, ok: true, platform: 'teams' })
+
+    await renderMessaging()
+
+    fireEvent.change(await screen.findByLabelText('Token'), { target: { value: 'secret-1' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    })
+
+    await waitFor(() => expect(updateMessagingPlatform).toHaveBeenCalled())
+    await waitFor(() => expect(Boolean(screen.queryByRole('button', { name: 'Restart now' }))).toBe(wantsRestart))
+    expect(connectMessagingPlatform).not.toHaveBeenCalled()
+  })
+
+  it('drops the restart banner once a later save of the same platform comes up live', async () => {
+    // Enabled before its credentials existed, the first save could not start it; the save that added
+    // them did. The page must not keep asking for a restart the gateway no longer needs.
+    getMessagingPlatforms.mockResolvedValue({ platforms: [platform({ env_vars: [tokenField] })] })
+    updateMessagingPlatform
+      .mockResolvedValueOnce({
+        live: { applied: false, detail: 'no adapter', state: 'unavailable' },
+        ok: true,
+        platform: 'teams'
+      })
+      .mockResolvedValueOnce({ live: { applied: true, state: 'connected' }, ok: true, platform: 'teams' })
+
+    await renderMessaging()
+
+    for (const value of ['secret-1', 'secret-2']) {
+      fireEvent.change(await screen.findByLabelText('Token'), { target: { value } })
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+      })
+
+      if (value === 'secret-1') {
+        expect(await screen.findByRole('button', { name: 'Restart now' })).toBeTruthy()
+      }
+    }
+
+    await waitFor(() => expect(updateMessagingPlatform).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Restart now' })).toBeNull())
+  })
+
+  it('says an enabled platform without credentials needs setup, never a restart', async () => {
+    getMessagingPlatforms.mockResolvedValue({ platforms: [platform({ env_vars: [tokenField] })] })
+    updateMessagingPlatform.mockResolvedValue({
+      live: { applied: true, detail: 'needs TEAMS_TOKEN', state: 'not_configured' },
+      ok: true,
+      platform: 'teams'
+    })
+
+    await renderMessaging()
+
+    fireEvent.change(await screen.findByLabelText('Token'), { target: { value: 'secret-1' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save changes/ }))
+    })
+
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message: 'Needs setup' })))
+    expect(screen.queryByRole('button', { name: 'Restart now' })).toBeNull()
+  })
 })
 
 describe('MessagingView allowlist editor', () => {
@@ -915,5 +989,189 @@ describe('MessagingView platform directory', () => {
     expect(screen.queryByRole('button', { name: 'Other Platform' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Custom Hub' }))
     expect(await screen.findByRole('button', { name: 'Approve' })).toBeTruthy()
+  })
+})
+
+describe('MessagingView catalog platforms', () => {
+  const qqbot = {
+    badge: 'official' as const,
+    blocked: '',
+    blocked_reason: '',
+    disclosure: 'Messages travel between QQ servers and your gateway.',
+    install_command: 'hermes plugins install qqbot',
+    name: 'qqbot',
+    summary: 'QQ Bot messaging platform.',
+    title: 'qqbot'
+  }
+
+  async function openCatalogPlatform() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Available to install' }))
+    fireEvent.click(await screen.findByRole('button', { name: /qqbot.*Official/i }))
+  }
+
+  it('installs a catalog platform on Install, then opens the card it registered', async () => {
+    $settingsScopeOverride.set(null)
+    getMessagingPlatforms.mockResolvedValue({ available: [qqbot], platforms: [platform()] })
+    installMessagingCatalogPlatform.mockResolvedValue({ ok: true, platforms: ['qqbot'], plugin_name: 'qqbot' })
+
+    await renderMessaging('en', false)
+    await openCatalogPlatform()
+
+    // What the backend lists once the plugin is installed: its own card, labelled and masked.
+    getMessagingPlatforms.mockResolvedValue({
+      available: [],
+      platforms: [
+        platform(),
+        platform({
+          id: 'qqbot',
+          name: 'QQ Bot',
+          env_vars: [
+            {
+              advanced: false,
+              description: 'The App Secret',
+              is_password: true,
+              is_set: false,
+              key: 'QQ_CLIENT_SECRET',
+              prompt: 'App Secret',
+              redacted_value: null,
+              required: true,
+              url: null
+            }
+          ]
+        })
+      ]
+    })
+    fireEvent.click(await screen.findByRole('button', { name: /^Install$/ }))
+    await waitFor(() => expect(installMessagingCatalogPlatform).toHaveBeenCalledWith('qqbot', 'default'))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'QQ Bot' })).toBeTruthy())
+  })
+
+  it('drops a selected row that was installed elsewhere instead of still offering Install', async () => {
+    $settingsScopeOverride.set(null)
+    getMessagingPlatforms.mockResolvedValue({ available: [qqbot], platforms: [platform()] })
+
+    await renderMessaging('en', false)
+    await act(async () => {
+      $changeEventsAvailable.set(true)
+    })
+    await openCatalogPlatform()
+    expect(await screen.findByRole('button', { name: /^Install$/ })).toBeTruthy()
+
+    // The background default install lands the plugin; the change watcher ticks platforms.changed.
+    getMessagingPlatforms.mockResolvedValue({
+      available: [],
+      platforms: [platform(), platform({ id: 'qqbot', name: 'QQ Bot' })]
+    })
+    await act(async () => {
+      $platformsChangeTick.set($platformsChangeTick.get() + 1)
+    })
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Install$/ })).toBeNull())
+    expect(screen.queryByText('Not installed')).toBeNull()
+    expect(installMessagingCatalogPlatform).not.toHaveBeenCalled()
+  })
+
+  it('leaves the user where they went when an install finishes after Messaging unmounted', async () => {
+    $settingsScopeOverride.set(null)
+    getMessagingPlatforms.mockResolvedValue({
+      available: [qqbot],
+      platforms: [platform()]
+    })
+    let finish!: (value: unknown) => void
+    installMessagingCatalogPlatform.mockImplementation(() => new Promise(resolve => (finish = resolve)))
+
+    function Nav() {
+      const navigate = useNavigate()
+      const location = useLocation()
+
+      return (
+        <>
+          <button onClick={() => navigate('/elsewhere')}>Leave Messaging</button>
+          <div data-testid="current-route">{location.pathname}</div>
+        </>
+      )
+    }
+
+    await act(async () => {
+      render(
+        <MemoryRouter initialEntries={['/messaging']}>
+          <Nav />
+          <Routes>
+            <Route element={<MessagingView />} path="/messaging" />
+            <Route element={<div>Elsewhere</div>} path="/elsewhere" />
+          </Routes>
+        </MemoryRouter>
+      )
+    })
+    await openCatalogPlatform()
+    fireEvent.click(await screen.findByRole('button', { name: /^Install$/ }))
+    await waitFor(() => expect(installMessagingCatalogPlatform).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave Messaging' }))
+    expect(screen.getByTestId('current-route').textContent).toBe('/elsewhere')
+
+    getMessagingPlatforms.mockResolvedValue({
+      available: [],
+      platforms: [platform(), platform({ id: 'qqbot', name: 'QQ Bot' })]
+    })
+    await act(async () => {
+      finish({ ok: true, platforms: ['qqbot'], plugin_name: 'qqbot' })
+    })
+
+    expect(screen.getByTestId('current-route').textContent).toBe('/elsewhere')
+  })
+
+  it('does not open an installed card after switching to another connection with the same profile', async () => {
+    getMessagingPlatforms.mockResolvedValue({ available: [qqbot], platforms: [platform()] })
+    let finish!: (value: unknown) => void
+    installMessagingCatalogPlatform.mockImplementation(() => new Promise(resolve => (finish = resolve)))
+    const previousConnection = $connection.get()
+
+    try {
+      await renderMessaging('en', false)
+      await openCatalogPlatform()
+      fireEvent.click(await screen.findByRole('button', { name: /^Install$/ }))
+      expect(installMessagingCatalogPlatform).toHaveBeenCalledWith('qqbot', 'default')
+
+      getMessagingPlatforms.mockResolvedValue({
+        available: [qqbot],
+        platforms: [platform({ id: 'qqbot', name: 'Other gateway card' })]
+      })
+      await act(async () => {
+        $connection.set({
+          baseUrl: 'http://127.0.0.1:3000',
+          connectionId: 'studio',
+          isFullscreen: false,
+          logs: [],
+          nativeOverlayWidth: 0,
+          profile: 'default',
+          token: '',
+          windowButtonPosition: null,
+          wsUrl: 'ws://127.0.0.1:3000'
+        })
+      })
+      await act(async () => {
+        finish({ ok: true, platforms: ['qqbot'], plugin_name: 'qqbot' })
+      })
+
+      expect(screen.queryByRole('dialog', { name: 'Other gateway card' })).toBeNull()
+      expect(screen.getByRole('button', { name: /^Install$/ }).matches(':disabled')).toBe(false)
+    } finally {
+      await act(async () => $connection.set(previousConnection))
+    }
+  })
+
+  it('says why a row cannot install and the command to run instead', async () => {
+    $settingsScopeOverride.set(null)
+    getMessagingPlatforms.mockResolvedValue({
+      available: [{ ...qqbot, blocked: 'lazy_installs_off', blocked_reason: 'off' }],
+      platforms: [platform()]
+    })
+
+    await renderMessaging('en', false)
+    await openCatalogPlatform()
+    expect(await screen.findByText(/security\.allow_lazy_installs/)).toBeTruthy()
+    expect(screen.getByText('hermes plugins install qqbot')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Install$/ })).toBeNull()
   })
 })

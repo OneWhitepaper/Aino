@@ -104,6 +104,25 @@ def _where_sql(clauses: list[str], lead: str = "") -> str:
     return f"{lead}WHERE {' AND '.join(clauses)}" if clauses else ""
 
 
+# The message floor counts the whole compression lineage: a root that rotated before its first
+# message flushed is empty, but the thread it lists as (its tip) is not. Same continuation edge
+# as the list CTE; the recursive walk only runs for compression-ended rows under the floor.
+_LINEAGE_MESSAGE_FLOOR_SQL = f"""(s.message_count >= ? OR (s.end_reason = 'compression' AND EXISTS (
+    WITH RECURSIVE _lin(id) AS (
+        SELECT s.id
+        UNION
+        SELECT child.id FROM _lin
+        JOIN sessions parent ON parent.id = _lin.id
+        JOIN sessions child ON child.parent_session_id = parent.id
+        WHERE parent.end_reason = 'compression'
+          AND {_sql_json_extract('child.model_config', '$._branched_from')} IS NULL
+          AND {_sql_json_extract('child.model_config', '$._delegate_from')} IS NULL
+          AND NOT ({_RESET_CHILD_SQL.format(a='child')})
+          AND COALESCE(child.source, '') != 'tool'
+    )
+    SELECT 1 FROM _lin JOIN sessions _lin_s ON _lin_s.id = _lin.id WHERE _lin_s.message_count >= ?)))"""
+
+
 def _session_filter_where(
     *, exclude_children: bool = False, source: str | None = None, sources: list[str] | None = None,
     session_key: str | None = None, exclude_sources: list[str] | None = None, cwd_prefix: str | None = None,
@@ -131,7 +150,7 @@ def _session_filter_where(
     # created before the marker existed.
     include_sources = [source] if source else list(sources or [])
     source_clause, source_params = _source_match_clause(include_sources, local_created_sources)
-    message_clause = "s.message_count >= ?"
+    message_clause = _LINEAGE_MESSAGE_FLOOR_SQL
     if include_handoff_drafts and min_message_count == 1:
         from .local import handoff_draft_filter_sql
         message_clause = f"({message_clause} OR {handoff_draft_filter_sql()})"
@@ -141,7 +160,7 @@ def _session_filter_where(
         (f"s.source NOT IN ({_session_ids_placeholders(exclude_sources or ())})", exclude_sources or []),
         (_cwd_prefix_clause(cwd_prefix) if cwd_prefix else ("", [])),
         (_workspace_key_clause(workspace_key) if workspace_key else ("", [])),
-        (message_clause, [min_message_count] if min_message_count > 0 else []),
+        (message_clause, [min_message_count] * 2 if min_message_count > 0 else []),
     ):
         if values:
             where.append(clause)

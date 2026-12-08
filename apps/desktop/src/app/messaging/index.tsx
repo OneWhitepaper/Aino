@@ -9,12 +9,16 @@ import { connectMessagingPlatform, type MessagingOnboardingApplied } from '@/api
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { SearchField } from '@/components/ui/search-field'
 import {
   approvePairing,
   getMessagingPlatforms,
   getPairing,
+  type MessagingCatalogPlatform,
   type MessagingPlatformInfo,
   type MessagingPlatformUpdate,
+  type MessagingPlatformUpdateResponse,
   type PairingUser,
   revokePairing,
   type TelegramOnboardingApplyResponse,
@@ -22,7 +26,7 @@ import {
 } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { localizedMessagingPlatformDescription, localizedMessagingPlatformName } from '@/i18n/messaging-platforms'
-import { AlertTriangle, RefreshCw } from '@/lib/icons'
+import { AlertTriangle, Download, RefreshCw } from '@/lib/icons'
 import { normalize } from '@/lib/text'
 import { $activeConnectionId } from '@/store/connections'
 import { $changeEventsAvailable, $pairingChangeTick, $platformsChangeTick } from '@/store/live-sync'
@@ -34,12 +38,28 @@ import { useRefreshHotkey } from '../hooks/use-refresh-hotkey'
 import { useRouteEnumParam } from '../hooks/use-route-enum-param'
 import type { SetStatusbarItemGroup } from '../shell/statusbar-controls'
 
+import {
+  type CatalogInstallHandlers,
+  CatalogPlatformDetail,
+  CatalogPlatformList,
+  catalogRowId,
+  catalogRowsWithKept,
+  visibleCatalogRows
+} from './catalog-platforms'
+import { appliedLive, needsCredentials, optimisticToggleState, restartPendingAfter, restartReason } from './live-apply'
 import { PlatformActionBar, PlatformDetail } from './platform-detail'
 import { PlatformDialog } from './platform-dialog'
 import { type DirectoryFilter, matchesDirectoryFilter, MessagingDirectory } from './platform-directory'
 
 interface MessagingViewProps extends React.ComponentProps<'section'> {
   setStatusbarItemGroup?: SetStatusbarItemGroup
+}
+
+const CATALOG_BROWSE_ID = 'catalog:'
+
+function needsExplicitActivation(result: MessagingPlatformUpdateResponse): boolean {
+  // A structured live result takes precedence; an already-applied save must not reconnect twice.
+  return Boolean(result.needs_activation && !result.live && !result.hot_served)
 }
 
 type EditMap = Record<string, Record<string, string>>
@@ -113,6 +133,7 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
   const scopeProfile = useStore($settingsRequestProfile)
   const connectionId = useStore($activeConnectionId)
   const ownerKey = `${connectionId ?? 'local'}:${scopeProfile ?? ''}`
+  const owner = useMemo(() => Symbol(ownerKey), [ownerKey])
   const [manualSetup, setManualSetup] = useState(false)
   const [setupBusy, setSetupBusy] = useState(false)
   const setupCancelRef = useRef<(() => Promise<void> | void) | null>(null)
@@ -123,10 +144,16 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
 
   const [connectNotices, setConnectNotices] = useState<Record<string, ConnectionNotice | undefined>>({})
   const [platforms, setPlatforms] = useState<MessagingPlatformInfo[] | null>(null)
-  // A saved credential/toggle only takes effect on the next gateway start, so a
-  // vanishing toast is not enough: the page keeps a banner up until a restart
-  // actually happens (dashboard parity). Cleared on a completed restart.
+  // Uninstalled catalog platforms are distinct from the configured directory.
+  const [available, setAvailable] = useState<MessagingCatalogPlatform[]>([])
+  // A catalog row stays listed only while this page's install of it runs: the plugin lands on disk (and the
+  // platforms.changed refresh drops the row) before the install call returns with the card to open. A row
+  // installed elsewhere (background default install, another terminal) leaves with the refreshed list.
+  const [keptCatalog, setKeptCatalog] = useState<MessagingCatalogPlatform | null>(null)
+  // Legacy Telegram onboarding can request a restart instead of applying live.
   const [restartNeeded, setRestartNeeded] = useState(false)
+  // Platforms whose last save the running gateway could not apply (see restartPendingAfter).
+  const [restartPlatforms, setRestartPlatforms] = useState<ReadonlySet<string>>(() => new Set())
   const gatewayRestarting = useStore($gatewayRestarting)
 
   const [pairing, setPairing] = useState<{ approved: PairingUser[]; pending: PairingUser[] }>({
@@ -138,43 +165,47 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
   const [pendingRevoke, setPendingRevoke] = useState<null | PairingUser>(null)
   const [edits, setEdits] = useState<EditMap>({})
   const [query, setQuery] = useState('')
+  const [catalogQuery, setCatalogQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<DirectoryFilter>('all')
   const [refreshing, setRefreshing] = useState(false)
   const [saving, setSaving] = useState<string | null>(null)
-  const platformIds = useMemo(() => ['', ...(platforms?.map(p => p.id) ?? [])], [platforms])
+  const platformIds = useMemo(
+    () => [
+      '',
+      ...(available.length ? [CATALOG_BROWSE_ID] : []),
+      ...(platforms?.map(p => p.id) ?? []),
+      ...new Set(catalogRowsWithKept(available, keptCatalog).map(catalogRowId))
+    ],
+    [available, keptCatalog, platforms]
+  )
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [selectedId, setSelectedId] = useRouteEnumParam('platform', platformIds, '')
+
+  // Late responses cannot repaint a different owner, including after an A→B→A switch (#96542).
+  const scopeRef = useRef(owner)
+  scopeRef.current = owner
 
   const restartGatewayNow = useCallback(async () => {
     // runGatewayRestart never rejects: it toasts the failure and settles the
     // statusbar indicator; the banner stays if the restart did not complete.
     const ok = await runGatewayRestart()
 
-    if (ok) {
+    if (ok && scopeRef.current === owner) {
       setRestartNeeded(false)
+      setRestartPlatforms(new Set())
+      window.setTimeout(() => void refreshPlatformsRef.current(true), 4000)
+    }
+  }, [owner])
+
+  // The running gateway applied the save itself (any profile): no restart banner; re-read status once
+  // the adapter had a moment to connect. Only a gateway that could not (or an older one) needs a restart.
+  const settleAfterUpdate = useCallback((platformId: string, result: MessagingPlatformUpdateResponse) => {
+    setRestartPlatforms(pending => restartPendingAfter(pending, platformId, result))
+
+    if (appliedLive(result)) {
       window.setTimeout(() => void refreshPlatformsRef.current(true), 4000)
     }
   }, [])
-
-  // A multiplexed named profile is re-served from its new config at once (`hot_served`): no restart
-  // banner; re-read status once the adapter had a moment to connect. Anything else needs a restart.
-  const settleAfterUpdate = useCallback((hotServed: boolean | undefined) => {
-    if (hotServed) {
-      window.setTimeout(() => void refreshPlatformsRef.current(true), 4000)
-
-      return
-    }
-
-    setRestartNeeded(true)
-  }, [])
-
-  // The scope each in-flight fetch was issued for. A→B: A's request can resolve
-  // AFTER the switch and repaint A's platforms/env snapshot (its redacted
-  // Telegram token included) under B until B's own response lands (#96542).
-  // A response whose scope is no longer the rendered one is dropped.
-  const scopeRef = useRef(ownerKey)
-
-  scopeRef.current = ownerKey
 
   const refreshPlatforms = useCallback(
     async (silent = false) => {
@@ -185,20 +216,21 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
       try {
         const result = await getMessagingPlatforms(scopeProfile)
 
-        if (scopeRef.current === ownerKey) {
+        if (scopeRef.current === owner) {
           setPlatforms(result.platforms)
+          setAvailable(result.available ?? [])
         }
       } catch (err) {
-        if (!silent) {
+        if (!silent && scopeRef.current === owner) {
           notifyError(err, m.loadFailed)
         }
       } finally {
-        if (!silent) {
+        if (!silent && scopeRef.current === owner) {
           setRefreshing(false)
         }
       }
     },
-    [m, scopeProfile, ownerKey]
+    [m, scopeProfile, owner]
   )
 
   // Latest-callback ref: the deferred post-restart refresh must not capture a
@@ -216,13 +248,13 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
     try {
       const result = await getPairing(scopeProfile)
 
-      if (scopeRef.current === ownerKey) {
+      if (scopeRef.current === owner) {
         setPairing({ approved: result.approved ?? [], pending: result.pending ?? [] })
       }
     } catch {
       // Leave the last known rows in place rather than blanking them.
     }
-  }, [scopeProfile, ownerKey])
+  }, [scopeProfile, owner])
 
   const refreshAll = useCallback(
     async (silent = false) => {
@@ -251,14 +283,19 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
   if (prevScope !== ownerKey) {
     setPrevScope(ownerKey)
     setPlatforms(null)
+    setAvailable([])
+    setKeptCatalog(null)
     setPairing({ approved: [], pending: [] })
     setEdits({})
     setConfirmDiscard(false)
     setPendingRevoke(null)
     setRestartNeeded(false)
+    setRestartPlatforms(new Set())
+    setCatalogQuery('')
     setManualSetup(false)
     setSetupBusy(false)
     setConnectNotices({})
+    setRefreshing(false)
     setSaving(null)
   }
 
@@ -311,13 +348,54 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
     }
   }, [changeEventsAvailable, refreshAll])
 
+  const selectedCatalog = useMemo(
+    () => catalogRowsWithKept(available, keptCatalog).find(row => catalogRowId(row) === selectedId) ?? null,
+    [available, keptCatalog, selectedId]
+  )
+
   const selected = useMemo(() => {
-    if (!platforms) {
+    if (!platforms || selectedCatalog) {
       return null
     }
 
     return platforms.find(platform => platform.id === selectedId) || null
-  }, [platforms, selectedId])
+  }, [platforms, selectedCatalog, selectedId])
+
+  const catalogOpen = selectedId === CATALOG_BROWSE_ID || Boolean(selectedCatalog)
+  const visibleAvailable = visibleCatalogRows(available, catalogQuery, 'all')
+  // A different connection with the same profile name is still a different owner.
+  // Also read the current route setter so an install never restores stale search params.
+  const currentCatalog = useRef({ owner, selectedId, setSelectedId, mounted: true })
+  Object.assign(currentCatalog.current, { owner, selectedId, setSelectedId })
+  useEffect(() => {
+    const current = currentCatalog.current
+    current.mounted = true
+
+    return () => {
+      current.mounted = false
+    }
+  }, [])
+
+  const sameCatalogOwner = () => currentCatalog.current.mounted && currentCatalog.current.owner === owner
+  const catalogInstall: CatalogInstallHandlers = {
+    onInstallStart: setKeptCatalog,
+    onInstallEnd: row => {
+      if (sameCatalogOwner()) {
+        setKeptCatalog(kept => (kept?.name === row.name ? null : kept))
+      }
+    },
+    onInstalled: async (row, platformIdsAdded) => {
+      if (!sameCatalogOwner()) {
+        return
+      }
+
+      await refreshPlatforms(true)
+
+      if (platformIdsAdded[0] && sameCatalogOwner() && currentCatalog.current.selectedId === catalogRowId(row)) {
+        currentCatalog.current.setSelectedId(platformIdsAdded[0])
+      }
+    }
+  }
 
   const [previousSelected, setPreviousSelected] = useState(selectedId)
 
@@ -335,12 +413,12 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
     try {
       const result = await connectMessagingPlatform(platformId, resolveOwnerNow({ profile: scopeProfile }))
 
-      if (scopeRef.current !== ownerKey) {
+      if (scopeRef.current !== owner) {
         return
       }
 
-      if (result.needs_restart) {
-        setRestartNeeded(true)
+      if (result.needs_restart || result.hot_served) {
+        setRestartPlatforms(pending => restartPendingAfter(pending, platformId, { ...result, platform: platformId }))
       }
 
       if (result.state === 'busy') {
@@ -353,25 +431,21 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
         throw new Error(result.message || m.states.startup_failed)
       }
 
-      if (result.hot_served) {
-        setRestartNeeded(false)
-      }
-
       await refreshPlatforms(true)
     } catch (error) {
-      if (scopeRef.current === ownerKey) {
+      if (scopeRef.current === owner) {
         setConnectNotices(current => ({ ...current, [platformId]: { message: m.states.startup_failed, updatedAt } }))
         notifyError(error, m.failedUpdate(platformId))
       }
     } finally {
-      if (scopeRef.current === ownerKey) {
+      if (scopeRef.current === owner) {
         setSaving(null)
       }
     }
   }
 
   async function handleQrApplied(result: MessagingOnboardingApplied) {
-    if (scopeRef.current !== ownerKey) {
+    if (scopeRef.current !== owner) {
       return
     }
 
@@ -417,13 +491,13 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
         await setupCancelRef.current?.()
       }
 
-      if (scopeRef.current !== ownerKey) {
+      if (scopeRef.current !== owner) {
         return
       }
 
       const result = await updateMessagingPlatform(platform.id, { enabled }, scopeProfile)
 
-      if (scopeRef.current !== ownerKey) {
+      if (scopeRef.current !== owner) {
         return
       }
 
@@ -434,43 +508,44 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
               ? {
                   ...row,
                   enabled,
-                  state: enabled
-                    ? row.configured
-                      ? result.needs_activation
-                        ? 'connecting'
-                        : 'pending_restart'
-                      : 'not_configured'
-                    : 'disabled'
+                  state:
+                    enabled && row.configured && needsExplicitActivation(result)
+                      ? 'connecting'
+                      : optimisticToggleState(enabled, row.configured, result)
                 }
               : row
           ) ?? current
       )
 
       const canActivate = !enabled || platform.configured
+      const connect = canActivate && needsExplicitActivation(result)
 
-      if (canActivate && result.needs_activation) {
+      if (connect) {
         await connectPlatform(platform.id)
-      } else if (canActivate) {
-        settleAfterUpdate(result.hot_served)
+      } else if (canActivate || result.live) {
+        settleAfterUpdate(platform.id, result)
       }
 
-      notify({
-        kind: 'success',
-        title: enabled ? m.platformEnabled(name) : m.platformDisabled(name),
-        message: !canActivate
-          ? m.states.not_configured
-          : result.needs_activation
-            ? m.setupUpdated(name)
-            : result.hot_served
-              ? m.appliedLive
-              : m.restartToApply
-      })
+      if (scopeRef.current === owner) {
+        notify({
+          kind: 'success',
+          title: enabled ? m.platformEnabled(name) : m.platformDisabled(name),
+          message:
+            needsCredentials(result) || !canActivate
+              ? m.states.not_configured
+              : connect
+                ? m.setupUpdated(name)
+                : appliedLive(result)
+                  ? m.appliedLive
+                  : restartReason(result, m.restartToApply)
+        })
+      }
     } catch (err) {
-      if (scopeRef.current === ownerKey) {
+      if (scopeRef.current === owner) {
         notifyError(err, m.failedUpdate(name))
       }
     } finally {
-      if (scopeRef.current === ownerKey) {
+      if (scopeRef.current === owner) {
         setSaving(null)
       }
     }
@@ -493,36 +568,43 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
     try {
       const result = await updateMessagingPlatform(platform.id, update, scopeProfile)
 
-      if (scopeRef.current !== ownerKey) {
+      if (scopeRef.current !== owner) {
         return
       }
 
       // Refresh before dropping the drafts so list editors re-seed from the saved value, not the old one.
       await refreshPlatforms()
 
-      if (scopeRef.current !== ownerKey) {
+      if (scopeRef.current !== owner) {
         return
       }
 
       setEdits(current => ({ ...current, [platform.id]: {} }))
+      const connect = needsExplicitActivation(result)
 
-      if (result.needs_activation) {
+      if (connect) {
         await connectPlatform(platform.id)
       } else {
-        settleAfterUpdate(result.hot_served)
+        settleAfterUpdate(platform.id, result)
       }
 
-      notify({
-        kind: 'success',
-        title: m.setupSaved(name),
-        message: result.hot_served || result.needs_activation ? m.connectingLive : m.restartToReconnect
-      })
+      if (scopeRef.current === owner) {
+        notify({
+          kind: 'success',
+          title: m.setupSaved(name),
+          message: needsCredentials(result)
+            ? m.states.not_configured
+            : connect || appliedLive(result)
+              ? m.connectingLive
+              : restartReason(result, m.restartToReconnect)
+        })
+      }
     } catch (err) {
-      if (scopeRef.current === ownerKey) {
+      if (scopeRef.current === owner) {
         notifyError(err, m.failedSave(name))
       }
     } finally {
-      if (scopeRef.current === ownerKey) {
+      if (scopeRef.current === owner) {
         setSaving(null)
       }
     }
@@ -535,7 +617,7 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
     try {
       const result = await updateMessagingPlatform(platform.id, { clear_env: [key] }, scopeProfile)
 
-      if (scopeRef.current !== ownerKey) {
+      if (scopeRef.current !== owner) {
         return
       }
 
@@ -548,23 +630,25 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
       }))
       await refreshPlatforms()
 
-      if (scopeRef.current !== ownerKey) {
+      if (scopeRef.current !== owner) {
         return
       }
 
-      if (result.needs_activation) {
+      if (needsExplicitActivation(result)) {
         await connectPlatform(platform.id)
       } else {
-        settleAfterUpdate(result.hot_served)
+        settleAfterUpdate(platform.id, result)
       }
 
-      notify({ kind: 'success', title: m.keyCleared(key), message: m.setupUpdated(name) })
+      if (scopeRef.current === owner) {
+        notify({ kind: 'success', title: m.keyCleared(key), message: m.setupUpdated(name) })
+      }
     } catch (err) {
-      if (scopeRef.current === ownerKey) {
+      if (scopeRef.current === owner) {
         notifyError(err, m.failedClear(key))
       }
     } finally {
-      if (scopeRef.current === ownerKey) {
+      if (scopeRef.current === owner) {
         setSaving(null)
       }
     }
@@ -574,13 +658,13 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
   // the gateway. restart_started only means the child spawned; watch its exit
   // so a failed restart lands in the banner instead of a silent "stopped".
   async function handleTelegramApplied(result: TelegramOnboardingApplyResponse) {
-    if (scopeRef.current !== ownerKey) {
+    if (scopeRef.current !== owner) {
       return
     }
 
     await refreshPlatforms(true)
 
-    if (scopeRef.current !== ownerKey) {
+    if (scopeRef.current !== owner) {
       return
     }
 
@@ -683,18 +767,19 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
     }
   }
 
-  const restartNotice = restartNeeded ? (
-    <Alert className="messaging-restart-notice" variant="warning">
-      <AlertTriangle />
-      <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-        <span>{m.restartNeeded}</span>
-        <Button disabled={gatewayRestarting} onClick={() => void restartGatewayNow()} size="sm" variant="secondary">
-          <RefreshCw className={gatewayRestarting ? 'animate-spin' : undefined} />
-          {gatewayRestarting ? m.restarting : m.restartNow}
-        </Button>
-      </AlertDescription>
-    </Alert>
-  ) : null
+  const restartNotice =
+    restartNeeded || restartPlatforms.size > 0 ? (
+      <Alert className="messaging-restart-notice" variant="warning">
+        <AlertTriangle />
+        <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+          <span>{m.restartNeeded}</span>
+          <Button disabled={gatewayRestarting} onClick={() => void restartGatewayNow()} size="sm" variant="secondary">
+            <RefreshCw className={gatewayRestarting ? 'animate-spin' : undefined} />
+            {gatewayRestarting ? m.restarting : m.restartNow}
+          </Button>
+        </AlertDescription>
+      </Alert>
+    ) : null
 
   function closeConfiguration() {
     if (selected && hasChanges(platformChanges(selected, edits[selected.id] || {}))) {
@@ -704,12 +789,24 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
     }
   }
 
-  return (
+  const directory = (
     <MessagingDirectory
       {...props}
       filter={activeStatusFilter}
       loading={!platforms}
-      notice={!selected ? restartNotice : null}
+      notice={
+        <>
+          {!selected && restartNotice}
+          {available.length > 0 && (
+            <DialogTrigger asChild>
+              <Button className="mb-3" size="sm" variant="outline">
+                <Download />
+                {m.catalog.sectionTitle}
+              </Button>
+            </DialogTrigger>
+          )}
+        </>
+      }
       onFilter={setStatusFilter}
       onQuery={setQuery}
       onRefresh={() => void refreshAll()}
@@ -720,6 +817,44 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
       refreshing={refreshing}
       visiblePlatforms={visiblePlatforms}
     >
+      {catalogOpen && (
+        <DialogContent bodyClassName="messaging-dialog-layout" className="messaging-config-dialog">
+          <header className="messaging-dialog-heading">
+            <DialogTitle>{m.catalog.sectionTitle}</DialogTitle>
+            <DialogDescription className="sr-only">{m.directory.subtitle}</DialogDescription>
+          </header>
+          <div className="messaging-dialog-scroll space-y-3">
+            {selectedCatalog ? (
+              <fieldset className="space-y-3" disabled={Boolean(keptCatalog)}>
+                <CatalogPlatformDetail
+                  {...catalogInstall}
+                  key={selectedCatalog.name}
+                  row={selectedCatalog}
+                  scopeProfile={scopeProfile}
+                />
+              </fieldset>
+            ) : (
+              <>
+                <SearchField onChange={setCatalogQuery} placeholder={m.search} value={catalogQuery} variant="box" />
+                <CatalogPlatformList
+                  activeName={undefined}
+                  onSelect={row => setSelectedId(catalogRowId(row))}
+                  rows={visibleAvailable}
+                  title={null}
+                />
+                {!visibleAvailable.length && <p className="text-muted-foreground">{m.directory.noMatches}</p>}
+              </>
+            )}
+          </div>
+          {selectedCatalog && available.length > 0 && (
+            <footer className="messaging-dialog-footer">
+              <Button onClick={() => setSelectedId(CATALOG_BROWSE_ID)} size="sm" variant="ghost">
+                {t.common.back}
+              </Button>
+            </footer>
+          )}
+        </DialogContent>
+      )}
       <PlatformDialog
         actions={
           selected && (
@@ -782,7 +917,6 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
           if (selected) {
             setEdits(current => ({ ...current, [selected.id]: {} }))
           }
-
           setConfirmDiscard(false)
           setSelectedId('')
         }}
@@ -801,6 +935,12 @@ export function MessagingView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
         title={m.revokeTitle}
       />
     </MessagingDirectory>
+  )
+
+  return (
+    <Dialog open={catalogOpen} onOpenChange={open => setSelectedId(open ? CATALOG_BROWSE_ID : '')}>
+      {directory}
+    </Dialog>
   )
 }
 

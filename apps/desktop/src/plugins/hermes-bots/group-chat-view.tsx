@@ -1904,6 +1904,7 @@ export function openGroupChat(group: string, origin: CanonicalGroupOrigin, opene
       const title = canonicalGroupBindingFor($canonicalGroupBindings.get(), route, group, origin)?.roomName || group
 
       const close = host.openWorkspace(workspaceId, {
+        approvalScope: 'per-profile',
         title,
         tabLead: () => <Codicon name="organization" />,
         tabPresentation: 'conversation',
