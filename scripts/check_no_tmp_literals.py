@@ -73,8 +73,6 @@ ROOT_SKIP_DIRS = {".github"}
 # Pruned as repo-relative paths.
 SKIP_REL_DIRS = {
     Path("website/i18n"), Path("website/build"), Path("website/node_modules"),
-    # Pinned upstream source follows its own portability policy; Aino glue is still scanned.
-    Path("third_party/codex"),
 }
 
 SKIP_FILE_NAMES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "uv.lock", "poetry.lock"}

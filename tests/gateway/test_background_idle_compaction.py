@@ -139,13 +139,10 @@ async def test_an_evicted_idle_chat_compacts_at_release(make_runner):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["policy off", "not idle long enough", "below the floor", "input buffered",
-                                  "codex compacts its own thread"])
+@pytest.mark.parametrize("case", ["policy off", "not idle long enough", "below the floor", "input buffered"])
 async def test_the_background_run_leaves_the_chat_alone(make_runner, case):
     agent = _idle_agent("s1", idle_after=0 if case == "policy off" else 120,
                         idle_for=30.0 if case == "not idle long enough" else 600.0)
-    if case == "codex compacts its own thread":
-        agent.api_mode, agent.codex_app_server_auto_compaction = "codex_app_server", "native"
     runner = make_runner(agent, SMALL_HISTORY if case == "below the floor" else BIG_HISTORY)
     if case == "input buffered":
         # Batches are keyed by the adapter's own batch key (here with a sender suffix), not the session key.

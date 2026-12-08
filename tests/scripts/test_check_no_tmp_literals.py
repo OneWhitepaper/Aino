@@ -140,16 +140,14 @@ def test_baseline_entries_are_burned_down_not_grown(tmp_path, monkeypatch, capsy
     assert mod.main(["--all"]) == 1  # burn-down view ignores the baseline
 
 
-def test_upstream_codex_is_excluded_without_hiding_aino_integration(tmp_path):
+@pytest.mark.parametrize("relative", ["third_party/codex/README.md", "third_party/other/README.md"])
+def test_scan_includes_third_party_sources(tmp_path, relative):
     mod = _load()
-    for relative in ("third_party/codex/README.md", "third_party/integration.md"):
-        file = tmp_path / relative
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text("write to /tmp/example\n", encoding="utf-8")
-    assert list(mod.scan(root=tmp_path)) == ["third_party/integration.md"]
-    # An explicitly requested upstream audit remains possible.
-    upstream = tmp_path / "third_party/codex/README.md"
-    assert list(mod.scan([upstream], root=tmp_path)) == ["third_party/codex/README.md"]
+    file = tmp_path / relative
+    file.parent.mkdir(parents=True)
+    file.write_text("write to /tmp/example\n", encoding="utf-8")
+    assert list(mod.scan(root=tmp_path)) == [relative]
+    assert list(mod.scan([file], root=tmp_path)) == [relative]
 
 
 def test_ignored_nested_runtime_checkout_is_not_scanned_as_first_party_source(tmp_path):

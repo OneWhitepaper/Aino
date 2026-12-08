@@ -26,6 +26,9 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from agent.code_retirement import CODE_RETIRED_MESSAGE, code_mode_retired
+from gateway.session_code_retirement import retired_code_session
+
 # _resolve_request_profile result for a /p/<profile>/ prefix this gateway does not serve (-> 404);
 # distinct from None (no prefix / multiplexing off -> default profile).
 _PROFILE_REJECTED = object()
@@ -2159,7 +2162,6 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                     model, runtime_kwargs.get("provider"), route_provider or "", request_provider or "")
         model = self._recover_or_record_model(model, runtime_kwargs, gateway_session_key)
         return model, session_override, request_model, request_provider
-
     def _create_agent(
         self, ephemeral_system_prompt: Optional[str] = None, session_id: Optional[str] = None,
         stream_delta_callback=None, tool_progress_callback=None, tool_start_callback=None,
@@ -2170,10 +2172,10 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         session_model: Optional[str] = None, confirmed_runtime_lock: bool = False,
         room_dispatch: Optional[dict[str, Any]] = None,
         room_execution_policy: Optional[dict[str, Any]] = None) -> Any:
-        """Create an AIAgent from the gateway runtime config + platform toolsets.
-        ``gateway_session_key`` persists across transcripts (memory scope), unlike ``session_id``;
-        ``route`` / ``session_model`` are mutually exclusive; ``confirmed_runtime_lock`` beats the
-        session ``/model`` override, disables the fallback chain and fails closed."""
+        """Build from gateway config/toolsets; ``gateway_session_key`` keeps memory across transcripts.
+        ``route`` / ``session_model`` are exclusive; a confirmed lock beats /model and disables fallback."""
+        if session_id and (store := self._ensure_store()) is not None and retired_code_session(store, session_id):
+            raise code_mode_retired()
         from run_agent import AIAgent
         from gateway.run import (
             _checkpoint_agent_kwargs, _current_max_iterations, _resolve_runtime_agent_kwargs,
@@ -2196,7 +2198,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 runtime_kwargs = _resolve_runtime_agent_kwargs()
         except RuntimeError as exc:
             raise _ProviderAuthResolutionError(str(exc)) from exc
-        # A fallback runtime's own ``model`` overrides config and must not collide with the spread.
+        # Fallback model overrides config without colliding with the spread.
         model = runtime_kwargs.pop("model", None) or _resolve_gateway_model()
         runtime_kwargs.pop("_fallback_notice", None)  # raw API surface: the switch is already logged
         from agent.primary_auth_fallback import RUNTIME_KEY, attach_primary_auth_failure, failure_for_route, route_snapshot
@@ -2210,7 +2212,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             require_selected_provider=bool(selected_provider))
         user_config = _load_gateway_config()
         enabled_toolsets = sorted(_get_platform_tools(user_config, "api_server"))
-        # Same gate the messaging gateway and TUI apply: ``display.interim_assistant_messages``
+        # Shared ``display.interim_assistant_messages`` gate.
         # off means no callback is installed, so mid-turn commentary never leaves the agent.
         if not resolve_display_setting(user_config, "api_server", "interim_assistant_messages", True):
             interim_assistant_callback = None
@@ -2484,13 +2486,15 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             return {}, _error_response("Request body must be a JSON object", 400)
         return body, None
 
-    async def _get_existing_session_or_404(self, session_id: str) -> tuple[Optional[dict[str, Any]], Optional[web.Response]]:
+    async def _get_existing_session_or_404(self, session_id: str, *, writable: bool = False) -> tuple[Optional[dict[str, Any]], Optional[web.Response]]:
         store = self._store_beside(await self._ensure_store_async())
         if store is None:
             return None, self._session_db_unavailable()
         session = await store.aio.sessions.get(session_id)
         if session is None:
             return None, _error_response(f"Session not found: {session_id}", 404, code="session_not_found")
+        if writable and await asyncio.to_thread(retired_code_session, store, session_id):
+            return None, _error_response(CODE_RETIRED_MESSAGE, 409, code="code_mode_retired")
         return _session_row(session), None
 
     async def _conversation_history_for_session(self, session_id: str) -> list[dict[str, Any]]:
@@ -2747,7 +2751,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
     async def _handle_fork_session(self, request: web.Request) -> web.Response:
         """POST /api/sessions/{session_id}/fork: branch through the storage interface."""
         source_id = request.match_info["session_id"]
-        source, err = await self._get_existing_session_or_404(source_id)
+        source, err = await self._get_existing_session_or_404(source_id, writable=True)
         if err:
             return err
         body, err = await self._read_json_body(request)
@@ -2785,18 +2789,15 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             return _error_response(str(exc), 400, code="invalid_title")
         fork = _session_row(f) if (f := await sessions.get(fork_id)) else {"id": fork_id, "parent_session_id": source_id}
         return web.json_response({"object": "hermes.session", "session": self._session_response(fork)}, status=201)
-
     async def _prepare_session_chat(self, request: web.Request) -> tuple:
-        """Shared prelude for /api/sessions/{id}/chat[/stream]: header/body validation, then
-        runtime selection — a Browser model lock (body ``require_model_lock`` or a confirmed
-        persisted lock) wins; else the session-persisted model routes via model_routes when an
-        alias or threads through as ``session_model`` when raw, then body values.
-        Returns ``(ctx, None)`` or ``(None, error)``; ``ctx["run_kwargs"]`` feeds ``_run_agent``."""
+        """Validate headers/history/body before model-lock persistence; a confirmed Browser lock wins,
+        else the stored model routes by alias or as raw ``session_model``, then body values.
+        Return ``(ctx, None)`` or ``(None, error)``; ``ctx["run_kwargs"]`` feeds ``_run_agent``."""
         gateway_session_key, key_err = self._parse_session_key_header(request)
         if key_err is not None:
             return None, key_err
         session_id = request.match_info["session_id"]
-        session, err = await self._get_existing_session_or_404(session_id)
+        session, err = await self._get_existing_session_or_404(session_id, writable=True)
         if err:
             return None, err
         body, err = await self._read_json_body(request)
@@ -2848,9 +2849,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             requested_runtime=runtime_request.get("requested") or {},
             route_source=runtime_request.get("route_source") or "global",
             confirmed_runtime_lock=lock_active, turn_author=turn_author,
-            # #98619: the client addresses this session by construction — the id is in the
-            # request path (/api/sessions/{session_id}/chat) — so a wake self-post lands where
-            # the client will read it. The audited native-session opt-in.
+            # #98619: the request path addresses this session, so wake self-posts land where the client reads.
             session_history_delivery="1", **agent_overrides)
         return {
             "gateway_session_key": gateway_session_key, "session_id": session_id, "body": body,
@@ -3229,7 +3228,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
     async def _handle_session_model_lock(self, request: web.Request) -> web.Response:
         """POST /api/sessions/{session_id}/model — backend-ack a Browser model lock."""
         session_id = request.match_info["session_id"]
-        _, err = await self._get_existing_session_or_404(session_id)
+        _, err = await self._get_existing_session_or_404(session_id, writable=True)
         if err:
             return err
         body, err = await self._read_json_body(request)

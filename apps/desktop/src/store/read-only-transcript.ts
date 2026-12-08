@@ -23,7 +23,8 @@
  */
 import { atom } from 'nanostores'
 
-import type { SessionOwnerResolutionError } from './session-owner-resolution'
+import { isCodeModeRetiredError } from '@/lib/execution-mode'
+
 import { isSessionOwnerResolutionError } from './session-owner-resolution'
 
 /** Stored session ids currently open as read-only stored transcripts. The
@@ -117,8 +118,7 @@ export function isReadOnlyRuntimeId(runtimeId: null | string | undefined): boole
 }
 
 export type StoredTranscriptResumeOutcome<TResumed, TTranscript> =
-  | { mode: 'live'; resumed: TResumed }
-  | { error: SessionOwnerResolutionError; mode: 'read-only'; transcript: TTranscript }
+  { mode: 'live'; resumed: TResumed } | { error: unknown; mode: 'read-only'; transcript: TTranscript }
 
 /**
  * Dispatch a live resume, recovering into a read-only stored-transcript open
@@ -145,7 +145,7 @@ export async function resumeWithStoredTranscriptFallback<TResumed, TTranscript>(
 
     return { mode: 'live', resumed }
   } catch (error) {
-    if (!isSessionOwnerResolutionError(error)) {
+    if (!isSessionOwnerResolutionError(error) && !isCodeModeRetiredError(error)) {
       throw error
     }
 

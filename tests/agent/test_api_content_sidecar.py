@@ -282,20 +282,6 @@ class TestPrologueStamping:
         assert "api_content" not in ctx.messages[ctx.current_turn_user_idx]
         assert agent.api_content_at_persist is None
 
-    def test_no_stamp_for_codex_app_server(self):
-        """codex_app_server turns bypass the api_messages build, so the
-        injected bytes are never sent — stamping would persist a lie."""
-        agent = _FakeAgent()
-        agent.api_mode = "codex_app_server"
-        agent.reasoning_config = {"enabled": True, "effort": "ultra"}
-        agent.valid_tool_names = {"delegate_task"}
-        with patch(
-            "hermes_cli.plugins.invoke_hook",
-            return_value=[{"context": "PLUGIN-CTX"}],
-        ):
-            ctx = _build(agent)
-        assert "api_content" not in ctx.messages[ctx.current_turn_user_idx]
-        assert "Ultra mode" not in ctx.plugin_user_context
 
     def test_appends_context_part_for_multimodal_turn(self):
         """#71998: pre_llm_call context must reach an image-only (multimodal)

@@ -515,11 +515,10 @@ def execute(frame, channel, controls_in=None):
 def _construct_agent(frame, factory, policy, **kwargs):
     """Agent construction resolves the provider credentials; a Kanban attempt that fails here
     still books the one-shot exit mapping (quota wall 75, re-login 78) before the crash."""
+    from gateway.session_code_retirement import require_policy_work
+    require_policy_work(policy)
     try:
         from gateway.session_worker_construct import worker_route
-        if policy.execution_mode == 'code':
-            kwargs = {**kwargs, 'enabled_toolsets': [], 'skip_memory': True, 'skip_context_files': True,
-                      'load_soul_identity': False, 'fallback_model': None}
         agent = factory(**{**kwargs, **worker_route(policy, kwargs)})
         agent.execution_mode = policy.execution_mode
         return agent

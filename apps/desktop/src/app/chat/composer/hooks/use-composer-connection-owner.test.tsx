@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { afterEach, expect, it } from 'vitest'
 
 import { beginBackendTransition, resetBackendTransitionsForTests } from '@/store/backend-transition'
-import { setConnection, setGatewayState } from '@/store/session'
+import { $selectedStoredSessionId, $sessions, setConnection, setGatewayState } from '@/store/session'
 
 import { ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from '../scope'
 
@@ -12,6 +12,20 @@ import { controlsDisabled, useComposerConnection } from './use-composer-connecti
 afterEach(() => {
   resetBackendTransitionsForTests()
   setConnection(null)
+  $selectedStoredSessionId.set(null)
+  $sessions.set([])
+})
+
+it('keeps archived Code input and controls disabled even during a backend restart', () => {
+  setGatewayState('open')
+  $selectedStoredSessionId.set('retired-code')
+  $sessions.set([{ id: 'retired-code', execution_mode: 'code' }] as never)
+  beginBackendTransition('default', 'restarting', { source: 'switch' })
+
+  const { result } = renderHook(() => useComposerConnection(false, 'default'))
+
+  expect(result.current.disabled).toBe(true)
+  expect(result.current.inputDisabled).toBe(true)
 })
 
 it.each(['starting', 'restarting', 'stopping'] as const)(

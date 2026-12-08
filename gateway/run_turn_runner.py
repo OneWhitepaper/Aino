@@ -1536,12 +1536,6 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                 publish_settled_info(self, agent)
         persisted_turn = _persisted_turn(agent, agent_history, result, compressions)
         self._finish_stream_consumer(result, agent_history, stream_consumer)
-        if _finite_viewer_turn() and getattr(agent, "_codex_session", None) is not None:
-            # The classic `chat -q` process exit bounded the codex app-server child; a finite turn
-            # hosted here must too, or every one-shot leaves one running until the idle-TTL sweep.
-            # Like a fresh process, the next turn respawns it and resumes the stored thread.
-            agent._close_codex_session()
-            agent._codex_session_prompt = None
         # The streaming-TTS consumer's finish() runs on the outer loop thread after the executor
         # returns, so early run_sync returns are also finalised.
         # See the outer finally/completion section below. See #60671.

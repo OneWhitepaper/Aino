@@ -440,3 +440,25 @@ it('does not dismiss a later host when an earlier model selection succeeds', asy
   await act(async () => selection.resolve(true))
   expect(applied).not.toHaveBeenCalled()
 })
+
+it.each(['picker', 'menu', 'settings'] as const)(
+  'shows %s model rows without retired Code status',
+  async presentation => {
+    await installPlatform(async () => [platformModel()])
+    const select = vi.fn().mockResolvedValue(true)
+    const list = <PlatformModelList managedCapability="supported" onSelect={select} presentation={presentation} />
+    render(
+      presentation === 'menu' ? (
+        <DropdownMenu open>
+          <DropdownMenuContent>{list}</DropdownMenuContent>
+        </DropdownMenu>
+      ) : (
+        list
+      )
+    )
+    const row = await screen.findByRole(presentation === 'menu' ? 'menuitem' : 'option', { name: /Fixture Model/ })
+    expect(screen.queryByText(/Code (compatible|adapted|unverified)|Work only/)).toBeNull()
+    fireEvent.click(row)
+    await waitFor(() => expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: 'catalog-a' })))
+  }
+)

@@ -6,7 +6,6 @@ import { getSession, PROMPT_SUBMIT_REQUEST_TIMEOUT_MS } from '@/hermes'
 import { translateNow, type Translations } from '@/i18n'
 import { type ChatMessage, finalizeInterruptedMessages, textPart } from '@/lib/chat-messages'
 import { optimisticAttachmentRef } from '@/lib/chat-runtime'
-import { CodeModelCompatibilityError } from '@/lib/code-model-capability'
 import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
 import { setMutableRef } from '@/lib/mutable-ref'
 import {
@@ -65,7 +64,7 @@ import { routeTargetFromToken, sessionContextDrift } from '../session-context-dr
 import type { CreateBackendSessionForSend } from '../use-session-actions/create-overrides'
 import { resolveSessionOwner, resolveSessionProfile } from '../use-session-actions/utils'
 
-import { captureCodeSubmitView, notifyCodeModelRefusal, preflightCodeSession } from './code-model-guard'
+import { assertSessionExecutionAvailable } from './code-model-guard'
 import {
   adoptPreparedSubmission,
   type PreparedSubmission,
@@ -403,14 +402,6 @@ function notifySubmitFailure(err: unknown, copy: Translations['desktop']): void 
   }
 }
 
-function notifyPreflightFailure(error: unknown, fallback: string): void {
-  if (error instanceof CodeModelCompatibilityError) {
-    notifyCodeModelRefusal(error)
-  } else {
-    notifyError(error, fallback)
-  }
-}
-
 function notifySessionCreateFailure(error: unknown, copy: Translations['desktop']): void {
   if (error instanceof PlatformSelectionError) {
     notify({
@@ -420,7 +411,7 @@ function notifySessionCreateFailure(error: unknown, copy: Translations['desktop'
       action: { label: copy.chooseModel, onClick: () => setModelPickerOpen(true) }
     })
   } else {
-    notifyPreflightFailure(error, copy.sessionUnavailable)
+    notifyError(error, copy.sessionUnavailable)
   }
 }
 
@@ -638,17 +629,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
       let retainedKey: string | undefined
 
       try {
-        const codePreflight = preflightCodeSession({
-          sessionId,
-          storedSessionId: targetStoredSessionId,
-          destination: captured,
-          isCurrent: captureCodeSubmitView(targetStartedInCurrentView, selectedStoredSessionIdRef, getRouteToken)
-        })
-
-        // A fresh draft's create path must capture model intent before yielding.
-        if (codePreflight) {
-          await codePreflight
-        }
+        assertSessionExecutionAvailable(sessionId, targetStoredSessionId)
 
         // Only an explicit retry (the caller names the uncertain send's identity) reuses a
         // retained entry; a new message with the same text is a new turn.
@@ -676,7 +657,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
           return false
         }
       } catch (err) {
-        notifyPreflightFailure(err, copy.promptFailed)
+        notifyError(err, copy.promptFailed)
 
         return false
       }

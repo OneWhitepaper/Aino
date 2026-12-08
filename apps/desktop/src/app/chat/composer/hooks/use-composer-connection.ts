@@ -1,7 +1,9 @@
 import { useStore } from '@nanostores/react'
 
+import { useSessionView } from '@/app/chat/session-view'
 import { useBackendTransition } from '@/app/gateway/hooks/use-backend-transition'
 import { type BackendTransitionKind, changesBackend } from '@/store/backend-transition'
+import { useRetiredCodeSession } from '@/store/execution-mode'
 import { $activeGatewayProfile } from '@/store/profile'
 import { $gatewayState } from '@/store/session'
 
@@ -24,15 +26,20 @@ import { useComposerScope } from '../scope'
  */
 export function useComposerConnection(gatewayDisabled: boolean, profile: null | string | undefined) {
   const gatewayState = useStore($gatewayState)
+  const view = useSessionView()
+  const storedId = useStore(view.$storedId)
+  const runtimeId = useStore(view.$runtimeId)
+  const retired = useRetiredCodeSession(runtimeId, storedId)
   const activeProfile = useStore($activeGatewayProfile)
   const scope = useComposerScope()
+
   const backendTransition =
     useBackendTransition(profile || scope.profile || activeProfile, scope.connectionId)?.kind ?? null
 
   return {
     backendTransition,
-    disabled: gatewayDisabled && backendTransition !== 'restarting',
-    inputDisabled: shouldDisableComposerInput(gatewayDisabled, gatewayState),
+    disabled: retired || (gatewayDisabled && backendTransition !== 'restarting'),
+    inputDisabled: retired || shouldDisableComposerInput(gatewayDisabled, gatewayState),
     reconnecting: gatewayState !== 'open'
   }
 }

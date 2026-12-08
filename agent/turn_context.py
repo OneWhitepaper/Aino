@@ -1414,7 +1414,7 @@ def build_turn_context(
     # recorded-off row is a mode nothing later can revoke).
     _ultra_note = (
         ultra_mode_note(agent, messages[:current_turn_user_idx + 1])
-        if not moa_active and getattr(agent, "api_mode", None) != "codex_app_server" else ""
+        if not moa_active else ""
     )
     plugin_user_context = "\n\n".join(part for part in (plugin_user_context, _ultra_note) if part)
 
@@ -1434,7 +1434,6 @@ def build_turn_context(
         # Synthetic rows retain their own provenance; Ultra belongs to real user turns.
         if (
             not plugin_block_message and not moa_active
-            and getattr(agent, "api_mode", None) != "codex_app_server"
             and not messages[current_turn_user_idx].get("display_kind")
             and not getattr(agent, "_delegate_depth", 0)
             and ("delegate_task" in (getattr(agent, "valid_tool_names", None) or ()) or _ultra_note)
@@ -1446,7 +1445,7 @@ def build_turn_context(
             }
         if plugin_block_message:
             _withhold_blocked_prompt(agent, messages[current_turn_user_idx], original_user_message)
-        elif not moa_active and getattr(agent, "api_mode", None) != "codex_app_server":
+        elif not moa_active:
             _stamp_api_content_sidecar(
                 agent, messages, current_turn_user_idx, ext_prefetch_cache,
                 plugin_user_context, preflight_compressed=compaction.compressed,

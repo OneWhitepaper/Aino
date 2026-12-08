@@ -155,7 +155,7 @@ def test_generic_relay_not_clobbered_on_meta_switch():
     assert result.api_mode == "chat_completions"
 
 
-def test_openai_runtime_codex_app_server_survives_host_mandate():
+def test_host_mandate_replaces_stale_engine_mode():
     """``model.openai_runtime: codex_app_server`` must survive the /model switch (#115169).
 
     The resolver applies the opt-in after its ladder and hands ``api_mode=codex_app_server``
@@ -171,4 +171,4 @@ def test_openai_runtime_codex_app_server_survives_host_mandate():
     )
     assert result.success, f"switch_model failed: {result.error_message}"
     assert result.target_provider == "openai-api"
-    assert result.api_mode == "codex_app_server"
+    assert result.api_mode == "codex_responses"

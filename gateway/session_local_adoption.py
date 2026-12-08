@@ -34,6 +34,10 @@ def _binding(receipt):
 
 def _due(authority, sid):
     """*sid*'s stored receipt when a catch-up would commit for it on this owner, else None. Read-only."""
+    from gateway.session_code_retirement import retired_code_session
+    from gateway.session_persistence import authority_persistence
+    if retired_code_session(authority_persistence(authority), sid):
+        return None
     from gateway.session_local_recovery import owned_receipt
     from gateway.session_persistence import authority_persistence
     try:

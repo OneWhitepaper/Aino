@@ -84,32 +84,6 @@ def test_missing_usage_never_reuses_previous_reply_or_session_totals(tmp_path):
         assert "display_metadata" not in conversation(db, "metrics")[-1]
 
 
-def test_native_codex_usage_does_not_require_standard_loop_timing():
-    from agent.codex_runtime import _record_codex_app_server_usage
-    from tui_gateway.managed_model_usage import begin_managed_usage, end_managed_usage
-    from tui_gateway.turn_metrics import begin_turn_metrics, finish_turn_metrics
-
-    agent = SimpleNamespace(
-        model="gpt-4o", provider="openai", base_url="https://api.openai.com/v1", api_key="test",
-        session_api_calls=0, session_prompt_tokens=0, session_completion_tokens=0,
-        session_total_tokens=0, session_input_tokens=0, session_output_tokens=0,
-        session_cache_read_tokens=0, session_cache_write_tokens=0, session_reasoning_tokens=0,
-        session_estimated_cost_usd=0, _session_db=None,
-    )
-    session = {"history": []}
-    token = begin_managed_usage(agent)
-    try:
-        start = begin_turn_metrics(agent, session, monotonic=10)
-        _record_codex_app_server_usage(agent, SimpleNamespace(token_usage_last={
-            "inputTokens": 500, "cachedInputTokens": 400, "outputTokens": 50,
-        }))
-        metrics = finish_turn_metrics(agent, session, start, {}, "done", persist=False, monotonic=20)
-    finally:
-        end_managed_usage(token)
-    assert metrics["total_tokens"] == 550
-    assert metrics["cache_hit_pct"] == 80
-    assert metrics["non_aino_model_calls"] is True
-    assert "tokens_per_second" not in metrics
 
 
 def test_transformed_reply_keeps_metrics_on_its_original_persisted_row(tmp_path):

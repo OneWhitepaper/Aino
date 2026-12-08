@@ -1,21 +1,19 @@
 import { useStore } from '@nanostores/react'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { useCallback, useRef, useState } from 'react'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
-import { openSession } from '@/app/open-session'
 import { routeSessionId } from '@/app/routes'
 import { Harness, type HarnessHandle } from '@/app/session/hooks/use-session-actions-harness'
 import type { FreshSessionDraftOptions } from '@/app/session/hooks/use-session-actions/types'
 import { ExecutionModeSwitcher } from '@/app/shell/execution-mode-switcher'
-import { group, split } from '@/components/pane-shell/tree/model'
+import { group } from '@/components/pane-shell/tree/model'
 import { $layoutTree, noteActiveTreeGroup } from '@/components/pane-shell/tree/store'
 import { setWorkspaceScope } from '@/components/pane-shell/workspace-scope'
 import type * as HermesApi from '@/hermes'
 import { getHermesConfigRecord } from '@/hermes'
-import { createClientSessionState } from '@/lib/chat-runtime'
 import { queryClient } from '@/lib/query-client'
 import { freshDraftScope, rotateFreshDraftKey, stashSessionDraft, takeSessionDraft } from '@/store/composer'
 import {
@@ -24,17 +22,11 @@ import {
   getDraftExecutionMode,
   getExecutionWorkspace,
   rememberExecutionWorkspace,
-  rememberSessionExecutionMode,
+  requestExecutionMode,
   setDraftExecutionMode
 } from '@/store/execution-mode'
 import { $modeWorkspaces } from '@/store/execution-mode/workspaces'
-import {
-  $activeGatewayProfile,
-  $newChatConnectionId,
-  $newChatProfile,
-  $newChatRoute,
-  pinNewChatRoute
-} from '@/store/profile'
+import { $activeGatewayProfile, $newChatConnectionId, $newChatProfile, $newChatRoute } from '@/store/profile'
 import { $projectScope, ALL_PROJECTS } from '@/store/project-scope'
 import {
   $activeSessionId,
@@ -50,15 +42,8 @@ import {
   setRememberedSessionId,
   setSessionOwnerHint
 } from '@/store/session'
-import { $focusedStoredSessionId } from '@/store/session-focus'
 import type { SessionOwnerRoute } from '@/store/session-request-router'
-import {
-  $sessionStates,
-  $sessionTiles,
-  openSessionTile,
-  patchSessionTile,
-  publishSessionState
-} from '@/store/session-states'
+import { $sessionStates, $sessionTiles } from '@/store/session-states'
 import { makeSessionInfo } from '@/test/session-info'
 import type { HermesConfigRecord } from '@/types/hermes'
 
@@ -73,7 +58,6 @@ vi.mock('@/hermes', async original => ({
 
 type StartFresh = (options?: boolean | FreshSessionDraftOptions) => void
 const ownerA: SessionOwnerRoute = { connectionId: 'mode-pane-a', profile: 'default' }
-const ownerB: SessionOwnerRoute = { connectionId: 'mode-pane-b', profile: 'coder', targetProfile: 'remote-coder' }
 const rpc = vi.fn().mockRejectedValue(new Error('Unexpected network request'))
 let navigate: ReturnType<typeof useNavigate>
 
@@ -188,12 +172,6 @@ function rememberCodeHistory() {
   })
 }
 
-async function choose(mode: 'Work' | 'Code') {
-  fireEvent.keyDown(screen.getByRole('button', { name: /^Switch Aino mode:/ }), { key: 'ArrowDown' })
-  fireEvent.click(await screen.findByRole('menuitemradio', { name: new RegExp(`^Aino ${mode}`) }))
-  await act(async () => {})
-}
-
 beforeAll(() => {
   Element.prototype.hasPointerCapture ??= () => false
   Element.prototype.releasePointerCapture ??= () => undefined
@@ -235,73 +213,17 @@ afterEach(() => {
   noteActiveTreeGroup(null)
 })
 
-it('restores B history on B, not the pinned A draft owner, after Work → Code', async () => {
-  pinNewChatRoute(ownerA)
+it('ignores retired mode requests without changing the primary Work draft', async () => {
   await mount()
-  const scopeA = $executionModeScope.get()
-  const draftA = freshDraftScope()
+  const key = freshDraftScope()
   await act(async () => {
-    stashSessionDraft(draftA, 'A private draft', [])
-    setSessionOwnerHint('b-code', ownerB)
-    $sessions.set([
-      makeSessionInfo({
-        id: 'b-code',
-        connection_id: ownerB.connectionId,
-        profile: ownerB.profile,
-        execution_mode: 'code'
-      })
-    ])
-    setConnection({ mode: 'remote', ...ownerB, baseUrl: 'http://owner-b.invalid', registryScoped: true } as never)
-    $selectedStoredSessionId.set('b-code')
-    $workspaceCwdOwner.set('b-code')
-    openSession('b-code', navigate, 'main')
-    rememberSessionExecutionMode('b-code', 'code')
+    stashSessionDraft(key, 'Work survives removed Code mode', [])
+    requestExecutionMode('code')
   })
-  await choose('Work')
-  await choose('Code')
-  expect($sessionResumeRequest.get()).toMatchObject({ sessionId: 'b-code', ownerRoute: ownerB })
-  expect(getExecutionWorkspace('code', scopeA)?.sessionId ?? null).toBeNull()
-  expect(getExecutionWorkspace('work', scopeA)?.draft?.key).toBe(draftA)
-  expect(takeSessionDraft(draftA).text).toBe('A private draft')
-  expect(rpc).not.toHaveBeenCalled()
-})
-
-it('switches a foreground Code tile to the existing primary Work draft and keeps its running runtime', async () => {
-  await mount()
-  const workKey = freshDraftScope()
-  await act(async () => {
-    stashSessionDraft(workKey, 'Work survives foreground tiles', [])
-    openSessionTile('tile-code', 'right', 'workspace', undefined, { workspaceMode: 'sessions', ownerRoute: ownerA })
-    patchSessionTile('tile-code', { runtimeId: 'rt-code' })
-    publishSessionState('rt-code', { ...createClientSessionState('tile-code'), executionMode: 'code', busy: true })
-    $layoutTree.set(
-      split('row', [
-        group(['workspace'], { id: 'main', active: 'workspace' }),
-        group(['session-tile:tile-code'], { id: 'code-pane', active: 'session-tile:tile-code' })
-      ])
-    )
-    noteActiveTreeGroup('code-pane')
-  })
-  expect($focusedStoredSessionId.get()).toBe('tile-code')
+  expect(freshDraftScope()).toBe(key)
   expect(getDraftExecutionMode()).toBe('work')
-  await choose('Work')
-  expect($focusedStoredSessionId.get()).toBeNull()
-  expect(getDraftExecutionMode()).toBe('work')
-  expect(freshDraftScope()).toBe(workKey)
-  expect(getExecutionWorkspace('code')?.sessionId).toBe('tile-code')
-  expect($sessionStates.get()['rt-code'].busy).toBe(true)
-  expect($sessionTiles.get().some(tile => tile.storedSessionId === 'tile-code')).toBe(true)
-  expect(takeSessionDraft(workKey).text).toBe('Work survives foreground tiles')
-  await choose('Code')
-  expect($focusedStoredSessionId.get()).toBe('tile-code')
-  expect($selectedStoredSessionId.get()).toBeNull()
-  expect(getDraftExecutionMode()).toBe('work')
-  expect($sessionTiles.get().find(tile => tile.storedSessionId === 'tile-code')?.runtimeId).toBe('rt-code')
-  await choose('Work')
-  await act(async () => publishSessionState('rt-code', { ...$sessionStates.get()['rt-code'], needsInput: true }))
-  expect($focusedStoredSessionId.get()).toBeNull()
-  expect(screen.getByRole('button', { name: 'Switch Aino mode: Aino Work' })).toBeTruthy()
-  expect(freshDraftScope()).toBe(workKey)
+  expect($sessionResumeRequest.get()).toBeNull()
+  expect(takeSessionDraft(key).text).toBe('Work survives removed Code mode')
   expect(rpc).not.toHaveBeenCalled()
 })
 
@@ -382,7 +304,7 @@ it('does not resume saved mode history when startup history is disabled', async 
   expect(screen.getByTestId('route').textContent).toBe('/')
   expect($sessionResumeRequest.get()).toBeNull()
   expect($selectedStoredSessionId.get()).toBeNull()
-  expect(getDraftExecutionMode()).toBe('code')
+  expect(getDraftExecutionMode()).toBe('work')
   expect(rpc).not.toHaveBeenCalled()
 })
 
@@ -394,13 +316,12 @@ it.each([false, true])('waits for startup config before applying resumeLastSessi
   expect($sessionResumeRequest.get()).toBeNull()
   expect(getExecutionWorkspace('code')).toEqual(saved)
   await resolveConfig(resumeLastSession)
-  expect(screen.getByTestId('route').textContent).toBe(resumeLastSession ? '/saved-code' : '/')
-  expect($sessionResumeRequest.get()?.sessionId ?? null).toBe(resumeLastSession ? 'saved-code' : null)
+  expect(screen.getByTestId('route').textContent).toBe('/')
+  expect($sessionResumeRequest.get()).toBeNull()
 })
 
-it('restores unsent mode draft content even when startup history is disabled', async () => {
+it('restores unsent Work draft content even when startup history is disabled', async () => {
   await mount()
-  await choose('Code')
   const key = freshDraftScope()
   stashSessionDraft(key, 'Unsent Code draft', [{ id: 'draft-file', kind: 'file', label: 'Draft', path: '/draft.txt' }])
   rememberExecutionWorkspace()
@@ -412,19 +333,19 @@ it('restores unsent mode draft content even when startup history is disabled', a
   expect($sessionResumeRequest.get()).toBeNull()
   expect(freshDraftScope()).toBe(key)
   expect(takeSessionDraft(key)).toMatchObject({ text: 'Unsent Code draft', attachments: [{ id: 'draft-file' }] })
-  expect(getDraftExecutionMode()).toBe('code')
+  expect(getDraftExecutionMode()).toBe('work')
 })
 
-it('allows an explicit mode switch from a page to saved history even when startup history is disabled', async () => {
+it('does not restore retired Code history over an explicitly opened page', async () => {
   await mount()
   cleanup()
   rememberCodeHistory()
   setDraftExecutionMode('work')
   await mount(true, '/capabilities', { resumeLastSession: false })
   expect(screen.getByTestId('route').textContent).toBe('/capabilities')
-  await choose('Code')
-  expect(screen.getByTestId('route').textContent).toBe('/saved-code')
-  expect($sessionResumeRequest.get()).toMatchObject({ sessionId: 'saved-code', ownerRoute: ownerA })
+  await act(async () => requestExecutionMode('code'))
+  expect(screen.getByTestId('route').textContent).toBe('/capabilities')
+  expect($sessionResumeRequest.get()).toBeNull()
   expect(rpc).not.toHaveBeenCalled()
 })
 
@@ -456,8 +377,9 @@ it('shares the real config-record loading and disabled preference with both star
   expect($sessionResumeRequest.get()).toBeNull()
   expect(getExecutionWorkspace('code')).toEqual(saved)
   await act(async () => resolveConfig({ display: { resume_last_session: false } }))
-  await waitFor(() => expect(getExecutionWorkspace('code')?.sessionId).toBeNull())
+  await waitFor(() => expect(getExecutionWorkspace('work')).not.toBeNull())
+  expect(getExecutionWorkspace('code')?.sessionId).toBe('saved-code')
   expect(screen.getByTestId('route').textContent).toBe('/')
   expect($sessionResumeRequest.get()).toBeNull()
-  expect(getDraftExecutionMode()).toBe('code')
+  expect(getDraftExecutionMode()).toBe('work')
 })

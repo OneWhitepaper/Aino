@@ -44,6 +44,8 @@ def legacy_row(row):
 
 def resolve_local_target(authority, actor, sid):
     """Resolve physical history IDs without silently adopting canonical corruption."""
+    from gateway.session_code_retirement import require_session_work
+    require_session_work(authority, sid)
     store = authority_persistence(authority)
     row = store.sessions.get(sid)
     if row is None:

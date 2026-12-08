@@ -80,6 +80,7 @@ it('retains only same-revision presentation metadata during refresh while reques
 it.each([
   ['insufficient_balance', 'billing'],
   ['quota_exhausted', 'billing'],
+  ['managed_funding_unavailable', 'billing'],
   ['managed_credential_expired', 'auth'],
   ['RECENT_AUTH_REQUIRED', 'auth'],
   ['unsupported_gateway', 'gateway']
@@ -93,6 +94,7 @@ it('leaves non-managed failures on the existing generic recovery path', () => {
 
 it.each([
   ['quota_exhausted', 'account'],
+  ['managed_funding_unavailable', 'account-models'],
   ['managed_credential_expired', 'account'],
   ['RECENT_AUTH_REQUIRED', 'sign-in'],
   ['gateway_binding_failed', 'rebind'],

@@ -318,11 +318,9 @@ account's catalog when available, with `gpt-6-sol` as its curated offline fallba
 The Codex picker shows GPT-6.2 when the account's catalog offers it.
 If your ChatGPT plan doesn't include GPT-6.2, select `gpt-6-sol` instead.
 
-If your plan includes GPT-6.2 but the optional [Codex app-server runtime](../user-guide/features/codex-app-server-runtime.md)
-rejects it on an older binary, update the binary Hermes launches (including any explicit
-`model.codex_bin` path) to a compatible release, such as [0.169.1](https://github.com/openai/codex/releases/tag/rust-v0.169.1).
-Alternatively, use `/model --runtime auto` and start a fresh session to use Hermes' native route.
-Neither option changes your plan's model access.
+Aino uses Hermes for these model connections; the standalone Codex app-server
+runtime has been retired. No separate Codex binary is required. Existing Code
+sessions remain read-only; start a new Work chat with the intended model connection.
 
 Both models use Responses for tool calling, accept text and images, and support reasoning
 efforts `low`, `medium`, `high`, `xhigh`, and `max`. An explicit `none` or `minimal` effort
@@ -713,11 +711,10 @@ are not carried to a different tenant path by that normalization; enter the new
 route's key when requested. Authentication and quota errors stop probing instead
 of silently selecting another protocol. A manual protocol selection stays pinned.
 
-Code uses native Responses or an explicitly labeled local adapter for Chat
-Completions and Anthropic Messages when the owning backend supports it. The
-adapter keeps the chosen model, endpoint and billing source. See
-[Aino Work and Code model compatibility](../user-guide/features/codex-app-server-runtime.md#model-compatibility)
-for capabilities and limitations.
+New Aino chats use Hermes with the selected endpoint, protocol and billing source.
+The standalone Code adapter is removed; ordinary Responses, Chat Completions and
+Anthropic Messages connections remain supported. See
+[model compatibility and retired Code history](../user-guide/features/codex-app-server-runtime.md#model-compatibility).
 
 Three ways to configure a custom endpoint:
 
@@ -1494,8 +1491,9 @@ needed; known native URL hints go first. A successful detection is saved as
 `api_mode`, so the runtime does not fall back to guessing from the URL. The probes
 use short prompts with no tools and may incur normal provider charges. A model
 catalog alone is not protocol evidence, and failed or inconclusive detection does
-not silently save a default. Manual API modes remain under your control. For Code's
-native Responses and local Chat/Messages adaptation, see [Aino Work and Aino Code](../user-guide/features/codex-app-server-runtime.md#model-compatibility).
+not silently save a default. Manual API modes remain under your control. Aino now
+uses Hermes for all new Work conversations; the independent Code engine has been
+removed. See [model compatibility and retired Code history](../user-guide/features/codex-app-server-runtime.md#model-compatibility).
 
 **Native vision for custom-provider models.** If your custom endpoint serves a vision-capable model that isn't in models.dev, set `model.supports_vision: true` so Hermes routes attached images natively (as `image_url` parts) instead of pre-processing them through `vision_analyze`. Single knob — no need to also set `agent.image_input_mode: native`.
 

@@ -1,8 +1,9 @@
 import { accountLogin } from './account-page'
 import type { TranslationOverrides } from './define-locale'
 import { en } from './en'
+import { platformFundingCopy } from './platform-funding-copy'
 
-export const runtimeFeatureCopy = {
+const baseRuntimeFeatureCopy = {
   de: {
     composer: {
       taskPaused: 'Aufgabe pausiert. Mit dem gespeicherten Fortschritt fortfahren.',
@@ -412,6 +413,43 @@ export const runtimeFeatureCopy = {
         contextUsagePanel: {
           compactTitle: '上下文視窗'
         }
+      }
+    }
+  }
+} satisfies Record<string, TranslationOverrides>
+
+export const runtimeFeatureCopy = {
+  de: { ...baseRuntimeFeatureCopy['de'], ...platformFundingCopy['de'] },
+  es: { ...baseRuntimeFeatureCopy['es'], ...platformFundingCopy['es'] },
+  fr: { ...baseRuntimeFeatureCopy['fr'], ...platformFundingCopy['fr'] },
+  ja: {
+    ...baseRuntimeFeatureCopy['ja'],
+    ...platformFundingCopy['ja'],
+    assistant: {
+      thread: { ...baseRuntimeFeatureCopy['ja'].assistant.thread, ...platformFundingCopy['ja'].assistant.thread }
+    }
+  },
+  ru: {
+    ...baseRuntimeFeatureCopy['ru'],
+    ...platformFundingCopy['ru'],
+    assistant: {
+      thread: { ...baseRuntimeFeatureCopy['ru'].assistant.thread, ...platformFundingCopy['ru'].assistant.thread }
+    }
+  },
+  ar: {
+    ...baseRuntimeFeatureCopy['ar'],
+    ...platformFundingCopy['ar'],
+    assistant: {
+      thread: { ...baseRuntimeFeatureCopy['ar'].assistant.thread, ...platformFundingCopy['ar'].assistant.thread }
+    }
+  },
+  'zh-hant': {
+    ...baseRuntimeFeatureCopy['zh-hant'],
+    ...platformFundingCopy['zh-hant'],
+    assistant: {
+      thread: {
+        ...baseRuntimeFeatureCopy['zh-hant'].assistant.thread,
+        ...platformFundingCopy['zh-hant'].assistant.thread
       }
     }
   }

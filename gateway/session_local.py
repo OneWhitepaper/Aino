@@ -315,6 +315,11 @@ def stage_local_session(authority, actor, params, *, trusted_policy=None, truste
         raise AuthorityRefusal('profile_mismatch')
     if 'session:create' not in actor.capabilities:
         raise AuthorityRefusal('permission_denied')
+    from agent.code_retirement import require_work_execution
+    from gateway.session_code_retirement import require_policy_work
+    require_work_execution(execution_mode=params.get('execution_mode', 'work'))
+    if trusted_policy is not None:
+        require_policy_work(trusted_policy)
     from gateway.session_handoff import validate_work_code_handoff
     params = validate_work_code_handoff(params)
     request_id = params.get('request_id', uuid.uuid4().hex)

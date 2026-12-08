@@ -18,8 +18,10 @@ from gateway.session_persistence import authority_persistence
 def fill_execution_modes(store, rows, *, id_key='session_id'):
     """Display the receipt's mode, with portable recovered history as its fallback."""
     modes = store.bindings.execution_modes([row[id_key] for row in rows]) if rows else {}
+    from gateway.session_code_retirement import retired_code_session
     for row in rows:
-        row['execution_mode'] = modes.get(row[id_key], 'work')
+        mode = modes.get(row[id_key], 'work')
+        row['execution_mode'] = 'code' if mode == 'code' or retired_code_session(store, row[id_key]) else mode
 
 
 def project_local_session_ids(store, rows):

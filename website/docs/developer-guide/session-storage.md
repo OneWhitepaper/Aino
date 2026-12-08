@@ -85,16 +85,13 @@ history that appears to revert.
 
 
 
-## Codex app-server input ownership
+## Historical Code input ownership
 
-The agent persists an accepted user input before starting its Codex turn. Codex
-then projects that input as a leading `userMessage` notification. At the runtime
-splice boundary, Hermes excludes only that leading item when it exactly matches
-the text serialized into `turn/start`, including rich-input coercion. Later or
-nonmatching user events remain intact, as do separately accepted identical turns.
-This also applies to synthetic/keyless input; it does not depend on a platform
-message ID. Existing historical duplicates are not rewritten. The gateway skips
-its transcript write when the agent reports that it owns persistence.
+Aino no longer starts the standalone Codex app-server engine. Existing Code
+transcripts, tool records, thread metadata and working files are retained as
+read-only history; they are never rewritten or converted into Hermes turns.
+Creation, resume, retry and mutation paths refuse retired execution with
+`code_mode_retired`. New Work chats use the ordinary Hermes input-ownership path.
 
 ## Gateway exception-path input ownership
 

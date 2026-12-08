@@ -10,9 +10,11 @@ import { runPrimaryBackendStartup } from './primary-backend-startup'
 import { chooseUpdaterArgs } from './windows-hermes-path'
 
 // PROBE_TIMEOUT_MS is read from HERMES_PROBE_TIMEOUT_MS at module load, so each
-// test loads a fresh resolver with a short budget instead of waiting 2 x 15 s.
+// test loads a fresh resolver with a 2s budget instead of waiting 2 x 15 s.
+// Cold macOS shebang checks can exceed 150ms before the fixture starts; the
+// timeout must leave enough time to distinguish a slow command from that startup.
 async function loadResolver() {
-  vi.stubEnv('HERMES_PROBE_TIMEOUT_MS', '150')
+  vi.stubEnv('HERMES_PROBE_TIMEOUT_MS', '2000')
   vi.resetModules()
 
   return (await import('./source-backend')).resolveSourceInstallationBackend

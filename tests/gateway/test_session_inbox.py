@@ -299,7 +299,7 @@ async def test_a_compressed_run_continues_from_its_live_tip(owner, tmp_path, mon
     assert INBOX_MARKER in owner.persistence.sessions.get(child).model_config
 
 
-def test_interactive_inbox_policy_preserves_managed_selection_and_code_workspace(owner, tmp_path, monkeypatch):
+def test_interactive_inbox_policy_preserves_managed_selection_and_work_workspace(owner, tmp_path, monkeypatch):
     from gateway import session_inbox, session_local, session_policy
     from gateway.session_platform_model import selection_for_policy
 
@@ -307,7 +307,7 @@ def test_interactive_inbox_policy_preserves_managed_selection_and_code_workspace
     workspace.mkdir()
     model = {'provider': 'aino', 'model_source': 'aino', 'model_id': 'catalog-model', 'default': 'wire-model'}
     original = session_policy.build_policy(
-        {'source': 'gui', 'cwd': str(workspace), 'cwd_explicit': True, 'execution_mode': 'code',
+        {'source': 'gui', 'cwd': str(workspace), 'cwd_explicit': True, 'execution_mode': 'work',
          'model_source': 'aino', 'model_id': 'catalog-model'}, {'model': model}, session_id='session')
     original = replace(original, source='cron', platform='cron', model='wire-model')
     monkeypatch.setattr(session_local, 'load_profile_config', lambda home: {'model': {'default': 'other'}})
@@ -315,7 +315,7 @@ def test_interactive_inbox_policy_preserves_managed_selection_and_code_workspace
 
     continued = session_inbox._interactive_policy(owner, 'session', asdict(original), 'gui', True)
 
-    assert continued.execution_mode == 'code'
+    assert continued.execution_mode == 'work'
     assert continued.cwd == str(workspace)
     assert continued.model == 'wire-model'
     assert selection_for_policy(continued) == {'model_source': 'aino', 'model_id': 'catalog-model'}

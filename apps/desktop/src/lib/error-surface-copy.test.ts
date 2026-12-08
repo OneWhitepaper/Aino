@@ -19,6 +19,15 @@ const codes = [
   'ssl_cert_verification'
 ] as const
 
+it('explains a funding refusal without blaming credentials or claiming the balance is empty', () => {
+  const surface = parseErrorSurface({ layer: 'billing', code: 'managed_funding_unavailable', retryable: false })
+  const copy = errorCardText(TRANSLATIONS.zh.assistant.thread, surface)
+  expect(copy.title).toBe('本次请求未通过扣费授权')
+  expect(copy.body).toContain('我的账户')
+  expect(copy.body).toContain('预留额度')
+  expect(copy.body).not.toMatch(/认证失败|余额已用完|协议/)
+})
+
 it('explains an Aino account entitlement refusal without calling it a provider or key failure', () => {
   const surface = parseErrorSurface({ layer: 'billing', code: 'managed_billing_unavailable', retryable: false })
   const copy = errorCardText(TRANSLATIONS.zh.assistant.thread, surface)

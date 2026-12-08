@@ -4,7 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getGlobalModelInfo, getLatestSessionMessages, listSidebarSessions } from '@/hermes'
 import { clearSessionDraft, stashSessionDraft, takeSessionDraft } from '@/store/composer'
 import { requestGatewayForAgent } from '@/store/gateway'
+import { isStoredTranscriptReadOnly } from '@/store/read-only-transcript'
 import {
+  $activeSessionId,
   $sessions,
   setActiveSessionId,
   setSelectedStoredSessionId,
@@ -47,7 +49,7 @@ beforeEach(() => {
 afterEach(cleanup)
 
 it.each(['cold', 'warm'])(
-  'reloads a titled empty child from the sidebar and restores its draft through %s resume',
+  'opens an archived Code child read-only through %s resume without recreating its runtime',
   async kind => {
     const storedId = `handoff-resume-${nextId++}`
     const runtimeId = `logical-${storedId}`
@@ -109,11 +111,15 @@ it.each(['cold', 'warm'])(
     await act(async () => {
       await resume(storedId, true, owner)
     })
-    expect(takeSessionDraft(storedId).text).toBe('Reviewed on Work\n\nsrc/app.ts')
+    expect(takeSessionDraft(storedId).text).toBe('')
+    expect(isStoredTranscriptReadOnly(storedId)).toBe(true)
+    expect($activeSessionId.get()).toBe(`read-only:${storedId}`)
+    expect(maps.sessionStateByRuntimeIdRef.current.get(`read-only:${storedId}`)).toMatchObject({
+      busy: false,
+      executionMode: 'code'
+    })
     expect($sessions.get().find(session => session.id === storedId)?.title).toBe('Durable reviewed title')
-    expect(vi.mocked(requestGatewayForAgent).mock.calls.map(call => call[2])).toContain(
-      kind === 'warm' ? 'session.activate' : 'session.resume'
-    )
+    expect(requestGatewayForAgent).not.toHaveBeenCalled()
 
     stashSessionDraft(storedId, 'My edited draft', [])
     await act(async () => {

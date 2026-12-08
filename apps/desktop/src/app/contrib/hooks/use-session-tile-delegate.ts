@@ -14,6 +14,7 @@ import {
 import { translateNow } from '@/i18n/runtime'
 import { type ChatMessage, chatMessageText, type GatewayEventPayload, toChatMessages } from '@/lib/chat-messages'
 import { markReasoningEffortPending } from '@/lib/chat-runtime'
+import { hasRetiredExecution, isCodeModeRetiredError, requireAvailableExecution } from '@/lib/execution-mode'
 import { type GuardedModelSwitchResult, surfaceModelSwitchConfirm } from '@/lib/guarded-model-switch'
 import { platformModelStatePatch } from '@/lib/platform-session-model'
 import { noteMessageSent } from '@/store/desktop-metrics'
@@ -114,9 +115,10 @@ function tileResumeRuntimeFields(
 /** A cached binding still carrying this session's transcript (or mid-turn). */
 function isWarmTileState(
   cached: ClientSessionState | undefined,
-  storedSessionId: string
+  storedSessionId: string,
+  retired = false
 ): cached is ClientSessionState {
-  return cached?.storedSessionId === storedSessionId && (cached.busy || cached.messages.length > 0)
+  return !retired && cached?.storedSessionId === storedSessionId && (cached.busy || cached.messages.length > 0)
 }
 
 function mergeTileTranscript(
@@ -428,6 +430,12 @@ export function useSessionTileDelegate({
         const existing = boundTileRuntimeId(runtimeIdByStoredSessionIdRef, storedSessionId)
 
         const cached = existing ? sessionStateByRuntimeIdRef.current.get(existing) : undefined
+
+        const retiredCode = hasRetiredExecution(
+          cached,
+          ownerLookupSessionRows().find(row => row.id === storedSessionId || row._lineage_root_id === storedSessionId)
+        )
+
         const resumeRequestBaselineMessages = cached?.messages ?? []
         const refreshTranscript = options?.refreshTranscript === true
         const authoritativeSnapshot = options?.authoritativeSnapshot === true
@@ -443,7 +451,12 @@ export function useSessionTileDelegate({
         // warm snapshot is whatever the tile last painted, and cron bot-chat
         // deliveries that landed while the panel's WS was down never arrive
         // as realtime events (#96183).
-        if (existing && isWarmTileState(cached, storedSessionId) && !refreshTranscript && !authoritativeSnapshot) {
+        if (
+          existing &&
+          isWarmTileState(cached, storedSessionId, retiredCode) &&
+          !refreshTranscript &&
+          !authoritativeSnapshot
+        ) {
           publishSessionState(existing, cached)
 
           return existing
@@ -462,7 +475,7 @@ export function useSessionTileDelegate({
           ? Promise.resolve(null)
           : getLatestSessionMessages(storedSessionId, restScope).catch(() => null)
 
-        if (!authoritativeSnapshot && existing && isWarmTileState(cached, storedSessionId)) {
+        if (!authoritativeSnapshot && existing && isWarmTileState(cached, storedSessionId, retiredCode)) {
           const prefetch = await prefetchPromise
 
           // A long turn can push every rendered row off the newest page; read
@@ -500,6 +513,8 @@ export function useSessionTileDelegate({
         const outcome = await resumeWithStoredTranscriptFallback(
           storedSessionId,
           () => {
+            requireAvailableExecution(retiredCode)
+
             assertSessionOwnerResolved(owner, { method: 'session.resume', sessionId: storedSessionId })
 
             return singleFlightSessionResume(
@@ -539,6 +554,7 @@ export function useSessionTileDelegate({
               ...state,
               busy: false,
               awaitingResponse: false,
+              ...(isCodeModeRetiredError(outcome.error) ? { executionMode: 'code' as const } : {}),
               messages: state.messages.length > 0 ? state.messages : toChatMessages(outcome.transcript?.messages ?? [])
             }),
             storedSessionId
@@ -547,7 +563,9 @@ export function useSessionTileDelegate({
           notify({
             kind: 'info',
             title: translateNow('desktop.readOnlyTranscriptTitle'),
-            message: translateNow('desktop.readOnlyTranscriptBody')
+            message: translateNow(
+              isCodeModeRetiredError(outcome.error) ? 'executionMode.retired' : 'desktop.readOnlyTranscriptBody'
+            )
           })
 
           return readOnlyId

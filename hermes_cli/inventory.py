@@ -537,10 +537,6 @@ def _apply_capabilities(rows: list[dict], *, metadata_config: dict | None = None
         get_model_capabilities = None  # type: ignore[assignment]
 
     # Daybreak rides the Responses request; the opt-in codex app-server runtime never sends it.
-    _model_cfg = (metadata_config or {}).get("model")
-    _app_server = isinstance(_model_cfg, dict) and str(
-        _model_cfg.get("openai_runtime") or "").strip().lower() == "codex_app_server"
-
     for row in rows:
         slug = row.get("slug") or ""
         caps: dict[str, dict[str, Any]] = {}
@@ -561,7 +557,7 @@ def _apply_capabilities(rows: list[dict], *, metadata_config: dict | None = None
             if fast and model_supports_ultrafast(model) and ultrafast_offered(
                     model, provider=slug, base_url=row.get("api_url")):
                 entry["ultrafast"] = True
-            if not _app_server and daybreak_offered(model, provider=slug, base_url=row.get("api_url")):
+            if daybreak_offered(model, provider=slug, base_url=row.get("api_url")):
                 entry["daybreak"] = True
 
             if reasoning and read_reasoning_catalog is not None:

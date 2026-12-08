@@ -27,6 +27,21 @@ Primary implementation:
 
 If you are trying to add a new first-class inference provider, read [Adding Providers](./adding-providers.md) and the [Model Provider Plugin guide](./model-provider-plugin.md) alongside this page.
 
+## Aino managed funding
+
+The platform's `FUNDING_UNAVAILABLE` response is a non-retryable billing refusal,
+not an upstream authentication or protocol error. It may mean the selected
+payment source or model access is unavailable, or the estimated reservation
+exceeds the available budget. Preserve the conversation and offer account/model
+recovery; never change the payment source or automatically replay the request.
+
+The desktop wallet also reads `/user/funding` with the same authenticated owner.
+It shows the configured source order and selected team's remaining member limit
+separately from the personal wallet balance. The member limit already accounts
+for reservations; do not subtract them again or imply that personal balance can
+pay a `team_only` request. If funding settings cannot be read, mark that information
+unavailable rather than treating the personal balance as the request budget.
+
 ## Chat-completions reasoning shapes
 
 OpenAI-compatible relays can return `reasoning` or `reasoning_content` as strings,

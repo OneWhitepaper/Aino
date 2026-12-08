@@ -14,6 +14,7 @@ import uuid
 from gateway.config import Platform
 from gateway.session_api import bind_api_steps, restore_api_session, run_steps, run_steps_off_loop
 from gateway.session_authority import admission_row
+from gateway.session_code_retirement import require_session_work
 from gateway.session_persistence import authority_persistence
 from gateway.session_results import admission_result
 from persistence.core.canonical import canonical_json
@@ -158,6 +159,7 @@ def admit_api_steps(adapter, **kwargs):
     # Every API door (chat header, runs session_id, /api/sessions/{id}/chat, Responses chain) may
     # name a compression continuation; the binding, FIFO and retry identity live on its root.
     sid = authority.logical_owner(sid)
+    require_session_work(authority, sid)
     authority._require_admission_open()
     settings = {key: kwargs.get(key) for key in _SETTING_KEYS}
     # Route credentials remain in the server's configuration, never admission JSON.

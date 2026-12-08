@@ -40,6 +40,7 @@ _REASON_TO_LAYER = {
     "managed_auth_unavailable": LAYER_AUTH, "managed_balance_unavailable": LAYER_BILLING,
     "managed_billing_unavailable": LAYER_BILLING, "managed_subscription_expired": LAYER_BILLING,
     "managed_model_access_denied": LAYER_BILLING,
+    "managed_funding_unavailable": LAYER_BILLING,
     "auth": LAYER_AUTH, "auth_permanent": LAYER_AUTH, "billing": LAYER_BILLING, "billing_unverified": LAYER_BILLING,
     "loop_error": LAYER_GATEWAY, "interpreter_shutdown": LAYER_GATEWAY, "session_busy": LAYER_GATEWAY,
     "gateway_connection": LAYER_GATEWAY, "host_error": LAYER_GATEWAY, "workspace_unavailable": LAYER_GATEWAY,
@@ -62,6 +63,7 @@ _FREE_TIER_RETRYABLE_KINDS = {"rate_limited", "at_capacity", "outage"}
 _NON_RETRYABLE_REASONS = {
     "managed_operation_unknown", "managed_image_service_error", "managed_image_delivery_error",
     "managed_billing_unavailable", "managed_subscription_expired", "managed_model_access_denied",
+    "managed_funding_unavailable",
     "auth", "auth_permanent", "billing", "billing_unverified", "content_policy_blocked",
     "provider_policy_blocked", "data_policy_denied", "model_not_found", "format_error", "ssl_cert_verification",
     "context_overflow", "interpreter_shutdown", "upstream_blocked", "region_blocked",

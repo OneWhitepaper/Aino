@@ -18,7 +18,7 @@ The parent stays at Ultra. Children use the configured delegation model and effo
 
 The policy is stated when the mode changes: the first message sent at Ultra enables it, and the first message after switching away revokes it. The note accompanies that message in the model request while the visible user message stays unchanged. The system prompt and past requests stay stable, and the saved conversation preserves the mode on resume. Upgrading an older session or compressing away its mode note can cause the current policy to be stated once again. Text messages and native image attachments both carry mode changes on the current turn. It applies only to top-level turns where `delegate_task` is available; existing concurrency, depth and permission limits still apply. Subagents add model usage.
 
-This policy uses Hermes's standard Agent loop (Chat Completions and Responses). The Codex app-server runtime and inline `moa_config` orchestration do not use this mode-note path; selecting Ultra there still controls the route's reasoning level, but does not enable this proactive delegation policy.
+This policy uses Hermes's standard Agent loop (Chat Completions and Responses). Inline `moa_config` orchestration does not use this mode-note path. The standalone Codex app-server runtime has been retired in Aino.
 
 ## Completion delivery
 

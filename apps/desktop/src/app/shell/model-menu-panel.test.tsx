@@ -1119,19 +1119,20 @@ describe('ModelMenuPanel pinned draft', () => {
   })
 })
 
-it('shows Code eligibility for the actual selected route and keeps settings recovery separate from selection', async () => {
+it('keeps the selected custom route previewable without Code status or automatic selection', async () => {
   $currentProvider.set('lab')
   $currentModel.set('m1')
   getGlobalModelOptions.mockResolvedValue({
     providers: [{ slug: 'lab', name: 'Lab', models: ['m1'], api_mode: 'chat_completions' }]
   })
   const { onSelectModel } = renderPanel()
-  expect((await screen.findAllByText('Work only')).length).toBeGreaterThan(0)
-  expect(screen.getByRole('button', { name: 'Model settings' })).toBeDefined()
+  const details = screen.getByRole('complementary', { name: 'Model details' })
+  expect(await within(details).findByText('M1')).toBeDefined()
+  expect(screen.queryAllByText(/Code (compatible|auto-adapted|unverified)|Work only/)).toHaveLength(0)
   expect(onSelectModel).not.toHaveBeenCalled()
 })
 
-it('uses the selected session protocol metadata before a provider catalog without a route', async () => {
+it('retains session-scoped model metadata when previewing a provider route', async () => {
   $currentProvider.set('lab')
   $currentModel.set('m1')
   getGlobalModelOptions.mockResolvedValue({
@@ -1140,6 +1141,6 @@ it('uses the selected session protocol metadata before a provider catalog withou
   })
   const { requestGateway } = renderPanel()
   const details = screen.getByRole('complementary', { name: 'Model details' })
-  expect(await within(details).findByText('Code compatible')).toBeDefined()
+  expect(await within(details).findByText('M1')).toBeDefined()
   expect(requestGateway).toHaveBeenCalledWith('model.options', expect.objectContaining({ include_session_info: true }))
 })

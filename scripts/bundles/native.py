@@ -39,11 +39,10 @@ def _bundle_package_names(target: str | None = None) -> list[str]:
         # Developer tools (just) are never part of a user install.
         if (not get_package(n).internal or n == "uv") and n not in DEVELOPER_TOOLS and n not in left_out
     ]
-    # Required engines stay in the request even if a broken lock drops a pin:
-    # PM must reject that build, not publish an app needing another install.
-    for name in ("python", "codex"):
-        if name not in names:
-            names.append(name)
+    # A missing interpreter pin must fail preparation rather than publish
+    # a desktop bundle that requires another install to run Hermes.
+    if "python" not in names:
+        names.append("python")
     return names
 
 

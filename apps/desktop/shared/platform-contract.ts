@@ -381,6 +381,23 @@ export interface PlatformWalletSummary {
   payment_enabled: boolean
   active_subscriptions: Array<{ id: string; name: string; expires_at: string; remaining: string | null; unit: string }>
   updated_at: string
+  funding?: PlatformFundingSummary | null
+}
+
+export interface PlatformFundingSummary {
+  configured: boolean
+  mode: 'personal_first' | 'personal_only' | 'team_first' | 'team_only' | 'subscription_first' | 'subscription_only'
+  allow_personal_balance: boolean
+  allow_personal_subscription: boolean
+  team: null | {
+    name: string
+    status: string
+    shared_mode: 'balance_first' | 'subscription_first' | 'balance_only' | 'subscription_only'
+    available_balance: string
+    spent: string
+    spend_limit: string | null
+    remaining_limit: string | null
+  }
 }
 
 export interface PlatformCheckoutInfo {

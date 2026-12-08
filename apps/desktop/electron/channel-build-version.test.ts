@@ -378,15 +378,8 @@ test('actual MSIX manifest writer consumes the channel quad across rollover inst
       'apps/desktop/package.json',
       'apps/desktop/update-feed.cjs',
       'apps/desktop/assets/msix-manifest.xml',
-      'apps/desktop/scripts/before-build.mjs',
-      'apps/desktop/scripts/mac-icon.cjs',
-      'apps/desktop/scripts/mac-sign.mjs',
-      'apps/desktop/scripts/mac-sign-cache.mjs',
-      'apps/desktop/scripts/payload-digests.mjs',
-      'apps/desktop/scripts/utils.mjs',
       'scripts/msix-shared.mjs',
       'scripts/release-content-types.json',
-      'scripts/build/python.mjs',
       'scripts/bundles/desktop_prepare.py',
       'hermes_cli/update_channel.py',
       'hermes_cli/release_channels.py',
@@ -398,10 +391,9 @@ test('actual MSIX manifest writer consumes the channel quad across rollover inst
       fs.copyFileSync(path.join(repo, file), destination)
     }
 
-    // The version parser imports the PM package, and desktop_prepare imports
-    // release helpers that import each other (versioning -> semver). Copy both
-    // complete trees so a new intra-package import cannot break the fixture.
-    for (const tree of ['pm', 'scripts/releases']) {
+    // Build hooks and release helpers import siblings; copy the complete module
+    // trees so this real-packager fixture has the same dependency closure.
+    for (const tree of ['pm', 'scripts/releases', 'scripts/build', 'apps/desktop/scripts']) {
       fs.cpSync(path.join(repo, tree), path.join(root, tree), { recursive: true })
     }
 
@@ -440,7 +432,12 @@ test('actual MSIX manifest writer consumes the channel quad across rollover inst
         const path = require('node:path');
         const appDir = path.resolve('apps/desktop');
         (async () => {
-          await config.beforeBuild();
+          const extensions = path.resolve('apps/desktop/build/msix-extensions.xml');
+          const existingExtensions = fs.existsSync(extensions) ? fs.readFileSync(extensions, 'utf8') : null;
+          await config.beforeBuild({ platform: { nodeName: 'darwin' }, arch: 3 });
+          const macExtensions = fs.existsSync(extensions) ? fs.readFileSync(extensions, 'utf8') : null;
+          if (macExtensions !== existingExtensions) throw Error('macOS channel hook changed Windows-only metadata');
+          await config.beforeBuild({ platform: { nodeName: 'win32' }, arch: 1 });
           const metadata = { ...pkg, ...config.extraMetadata };
           const appInfo = new AppInfo({ config, metadata }, null, config.win);
           if (require('semver').valid(appInfo.version) !== appInfo.version) throw Error('Invalid packager semver');

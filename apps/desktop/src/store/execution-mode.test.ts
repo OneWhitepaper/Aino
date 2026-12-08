@@ -27,7 +27,7 @@ describe('Work and Code selection', () => {
 
   afterEach(() => stop())
 
-  it('requests Code without retagging the Work surface before its workspace is activated', () => {
+  it('ignores retired Code navigation without retagging the Work surface', () => {
     $selectedStoredSessionId.set('work-chat')
     rememberSessionExecutionMode('work-chat', 'work')
     const before = $freshSessionRequest.get()
@@ -35,7 +35,7 @@ describe('Work and Code selection', () => {
     requestExecutionMode('code')
 
     expect($freshSessionRequest.get()).toBe(before)
-    expect($executionModeRequest.get()).toMatchObject({ mode: 'code' })
+    expect($executionModeRequest.get()).toBeNull()
     expect($selectedStoredSessionId.get()).toBe('work-chat')
     expect($currentExecutionMode.get()).toBe('work')
     expect(getDraftExecutionMode()).toBe('work')
@@ -56,7 +56,7 @@ describe('Work and Code selection', () => {
     $activeGatewayProfile.set('other')
     expect(getDraftExecutionMode()).toBe('work')
     $activeGatewayProfile.set('default')
-    expect(getDraftExecutionMode()).toBe('code')
+    expect(getDraftExecutionMode()).toBe('work')
     $connection.set({ connectionId: 'other-service' } as never)
     expect(getDraftExecutionMode()).toBe('work')
   })

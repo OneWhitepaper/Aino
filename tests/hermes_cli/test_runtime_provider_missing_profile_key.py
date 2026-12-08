@@ -77,8 +77,8 @@ def test_keyless_endpoint_and_profile_key_still_resolve(tmp_path, monkeypatch, m
 
 
 @pytest.mark.parametrize("model_extra,kwargs,expect", [
-    # The codex app-server authenticates with its own login and never sends the resolved key.
-    ({"provider": "custom:FakeUp", "openai_runtime": "codex_app_server"}, {}, "codex_app_server"),
+    # Retired engine configuration cannot bypass missing provider credentials.
+    ({"provider": "custom:FakeUp", "openai_runtime": "codex_app_server"}, {}, "code_mode_retired"),
     # A caller-supplied placeholder is a choice, not a synthesized stand-in for the unset variable.
     ({}, {"explicit_api_key": "no-key-required"}, "chat_completions"),
     # An explicit base_url replaces the selected entry's URL, not its key declaration.
@@ -90,6 +90,11 @@ def test_only_a_synthesized_placeholder_for_the_selected_entry_is_refused(tmp_pa
     from hermes_cli.runtime_provider import resolve_runtime_provider
 
     multiplexed(_named_profile(tmp_path, monkeypatch, key_env=True, model_extra=model_extra))
+    if expect == "code_mode_retired":
+        from persistence.core.errors import AuthorityRefusal
+        with pytest.raises(AuthorityRefusal, match="code_mode_retired"):
+            resolve_runtime_provider(**kwargs)
+        return
     if expect == "missing_api_key":
         with pytest.raises(AuthError) as excinfo:
             resolve_runtime_provider(**kwargs)

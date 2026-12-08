@@ -1,104 +1,76 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
 import { getCustomEndpoints } from '@/api/config'
 import { DropdownMenu, DropdownMenuContent } from '@/components/ui/dropdown-menu'
-import { $routeRequest } from '@/store/recovery-requests'
+import { requestGatewayForAgent, requestGatewayForProfile } from '@/store/gateway'
 import { $activeSessionId, $currentModel, $currentProvider } from '@/store/session'
-import { deferred } from '@/test/deferred'
-import { stubResizeObserver } from '@/test/jsdom'
-import type { CustomEndpointsResponse } from '@/types/hermes'
+import { stubMenuDomApis, stubResizeObserver } from '@/test/jsdom'
 
 import { ModelMenuPanel } from './model-menu-panel'
 
-vi.mock('@/api/config', () => ({ getCustomEndpoints: vi.fn() }))
+vi.mock('@/api/config', () => ({ getCustomEndpoints: vi.fn(async () => ({ endpoints: [] })) }))
 vi.mock('@/store/gateway', async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),
   requestGatewayForAgent: vi.fn(async () => ({ capabilities: [] })),
   requestGatewayForProfile: vi.fn(async () => ({ capabilities: [] }))
 }))
 
-const providers = [{ slug: 'custom:lab', name: 'Lab', models: ['m1'], is_user_defined: true }]
-const request = vi.fn(async () => ({ providers }))
-const select = vi.fn()
-
-const data = (api_mode: 'codex_responses' | 'chat_completions'): CustomEndpointsResponse => ({
-  current: { provider: 'custom:lab', model: 'm1', base_url: 'https://example.invalid' },
-  endpoints: [
-    {
-      id: 'lab',
-      name: 'Lab',
-      model: 'm1',
-      models: ['m1'],
-      base_url: 'https://example.invalid',
-      api_mode,
-      discover_models: false,
-      has_api_key: false
-    }
-  ]
-})
+const providers = [
+  { slug: 'custom:lab', name: 'Lab', models: ['m1'], is_user_defined: true, api_mode: 'chat_completions' },
+  { slug: 'openai', name: 'OpenAI', models: ['gpt-5'], api_mode: 'responses' }
+]
 
 beforeAll(() => {
   stubResizeObserver()
-  Element.prototype.scrollIntoView = vi.fn()
-  Element.prototype.hasPointerCapture = vi.fn(() => false)
-  Element.prototype.releasePointerCapture = vi.fn()
+  stubMenuDomApis()
 })
 beforeEach(() => {
+  vi.clearAllMocks()
   $activeSessionId.set(null)
   $currentModel.set('m1')
   $currentProvider.set('custom:lab')
-  select.mockClear()
 })
 afterEach(async () => {
   cleanup()
-  await act(async () => {
-    await new Promise<void>(resolve => setTimeout(resolve, 0))
-  })
+  await act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)))
 })
 
-function menu(client: QueryClient, owner: string) {
-  return (
+async function renderMenu() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const select = vi.fn()
+  render(
     <QueryClientProvider client={client}>
       <DropdownMenu open>
         <DropdownMenuContent>
           <ModelMenuPanel
             onSelectModel={select}
-            ownerConnectionId={owner}
+            ownerConnectionId="source-a"
             profile="writer"
-            requestGateway={request as never}
+            requestGateway={async () => ({ providers }) as never}
           />
         </DropdownMenuContent>
       </DropdownMenu>
     </QueryClientProvider>
   )
+  await screen.findByRole('menuitem', { name: /m1/i })
+  await act(async () => {})
+
+  return select
 }
 
-it('reads saved custom protocols on the menu owner, keeps stale source answers out and opens settings without selecting', async () => {
-  const sourceA = deferred<CustomEndpointsResponse>()
-  vi.mocked(getCustomEndpoints).mockImplementation(scope =>
-    typeof scope === 'object' && scope?.connectionId === 'source-a'
-      ? sourceA.promise
-      : Promise.resolve(data('chat_completions'))
-  )
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const view = render(menu(client, 'source-a'))
-  await waitFor(() =>
-    expect(getCustomEndpoints).toHaveBeenCalledWith(
-      expect.objectContaining({ connectionId: 'source-a', profile: 'writer' })
-    )
-  )
-  expect((await screen.findAllByText('Code unverified')).length).toBeGreaterThan(0)
-  view.rerender(menu(client, 'source-b'))
-  await screen.findAllByText('Work only')
-  await act(async () => sourceA.resolve(data('codex_responses')))
-  expect(screen.queryByText('Code compatible')).toBeNull()
-  const details = screen.getByRole('complementary', { name: 'Model details' })
-  expect(within(details).getByText('Work only')).toBeDefined()
-  fireEvent.click(within(details).getByRole('button', { name: 'Model settings' }))
-  expect($routeRequest.get()?.path).toContain('tab=providers')
-  expect($routeRequest.get()?.path).toContain('owner=source-b')
-  expect($routeRequest.get()?.path).toContain('profile=writer')
-  expect(select).not.toHaveBeenCalled()
+it('shows custom and OpenAI models without Code eligibility rows or detail status', async () => {
+  const select = await renderMenu()
+  expect(screen.queryAllByText(/Code (compatible|adapted|unverified)|Work only/)).toHaveLength(0)
+  const row = screen.getByRole('menuitem', { name: /gpt-5/i })
+  fireEvent.click(row)
+  expect(select).toHaveBeenCalledWith({ model: 'gpt-5', provider: 'openai', sessionId: null })
+})
+
+it('opens model selection without reading endpoint protocols or probing a Code runtime bridge', async () => {
+  await renderMenu()
+  expect(getCustomEndpoints).not.toHaveBeenCalled()
+  expect(vi.mocked(requestGatewayForAgent).mock.calls.some(call => call[2] === 'runtime.describe')).toBe(false)
+  expect(vi.mocked(requestGatewayForProfile).mock.calls.some(call => call[1] === 'runtime.describe')).toBe(false)
 })

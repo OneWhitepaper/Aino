@@ -19,7 +19,6 @@ from agent.conversation_compression import (
     IDLE_COMPACTION_STATUS_TEMPLATE, PREFLIGHT_COMPRESSION_STATUS_TEMPLATE,
     compression_skipped_due_to_lock, conversation_history_after_compression,
 )
-from agent.conversation_compression_codex import codex_auto_compaction_mode, codex_owns_context
 
 logger = logging.getLogger("agent.turn_context")
 
@@ -219,8 +218,6 @@ def _idle_compaction(
     """Idle-triggered compaction (opt-in; ``idle_compact_after_seconds``): fires on the
     wall-clock gap since the newest pre-turn transcript row (``idle_reference_timestamp``;
     ``_last_activity_ts`` only as a fallback); a cheap gap check gates the estimate."""
-    if _codex_native_auto_compaction(agent):
-        return
     messages = out.messages
     _idle_after = getattr(agent, "compression_idle_compact_after_seconds", 0)
     if not (agent.compression_enabled and _idle_after > 0 and messages):
@@ -267,12 +264,6 @@ def _idle_compaction(
         out.current_turn_user_idx = _reanchor(agent, out.messages, user_message)
 
 
-def _codex_native_auto_compaction(agent: Any) -> bool:
-    """Codex app-server threads are compacted by the codex agent itself; Hermes only
-    initiates compaction in "hermes" mode."""
-    return codex_owns_context(agent) and codex_auto_compaction_mode(agent) in {"native", "off"}
-
-
 def _preflight_compression(
     agent: Any, out: CompactionOutcome, system_message: Optional[str], user_message: Any,
     effective_task_id: str,
@@ -283,8 +274,6 @@ def _preflight_compression(
 
     agent._turn_received_provider_response = False
     agent._turn_preflight_display_snapshot = None
-    if _codex_native_auto_compaction(agent):
-        return
     if not agent.compression_enabled:
         _rearm_uncompressed_overflow_warn(agent, out.messages, out.active_system_prompt)
         return

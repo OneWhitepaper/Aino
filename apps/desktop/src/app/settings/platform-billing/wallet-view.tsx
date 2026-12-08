@@ -15,6 +15,7 @@ import { RechargeView } from './recharge-view'
 import { formatUsageAmount } from './usage-view'
 import { useWallet } from './use-wallet'
 import { compactWalletBalance } from './wallet-balance'
+import { WalletFunding } from './wallet-funding'
 import { WalletSubscriptions } from './wallet-subscriptions'
 
 export function PlatformWallet() {
@@ -62,7 +63,7 @@ export function PlatformWallet() {
             <>
               <div className="account-wallet-balance-row">
                 <div className="account-wallet-balance-copy">
-                  <p className="account-wallet-label">{copy.available}</p>
+                  <p className="account-wallet-label">{copy.personalAvailable}</p>
                   <p className="account-wallet-balance">
                     <span>{compactBalance}</span> <span className="account-wallet-currency">{wallet.currency}</span>
                   </p>
@@ -96,6 +97,7 @@ export function PlatformWallet() {
                   {copy.updated}: {new Date(wallet.updated_at).toLocaleString(locale)}
                 </span>
               </div>
+              <WalletFunding funding={wallet.funding} />
               {!wallet.payment_enabled && <p className="account-wallet-payment-notice">{copy.paymentDisabled}</p>}
             </>
           )}

@@ -283,13 +283,6 @@ class ClientLifecycleMixin:
                     abort(cached, reason=reason)
             except Exception:
                 logger.debug("Abandoned-worker drain: %s client abort failed", label, exc_info=True)
-        # Codex app-server session watches a private interrupt event.
-        try:
-            request_interrupt = getattr(getattr(self, "_codex_session", None), "request_interrupt", None)
-            if callable(request_interrupt):
-                request_interrupt()
-        except Exception:
-            logger.debug("Abandoned-worker drain: codex interrupt failed", exc_info=True)
         # Inline (cron-style) request abort hook, when registered.
         try:
             abort_active = getattr(self, "_active_request_abort", None)

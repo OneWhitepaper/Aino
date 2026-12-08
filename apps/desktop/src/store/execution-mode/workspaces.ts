@@ -119,13 +119,14 @@ function parseWorkspaces(value: unknown): Record<string, OwnerWorkspace> {
   )
 }
 
-export function readModePreference(scope: string): ExecutionMode {
-  return $modeWorkspaces.get()[scope]?.mode === 'code' ? 'code' : 'work'
+/** Retired Code workspace data is retained, but never used as a launch preference. */
+export function readModePreference(_scope: string): ExecutionMode {
+  return 'work'
 }
 
 /** A focused tile may change the visible mode without retagging the primary draft. */
 export function readDraftMode(scope: string): ExecutionMode {
-  return $modeWorkspaces.get()[scope]?.draftMode ?? readModePreference(scope)
+  return readModePreference(scope)
 }
 
 export function writeDraftMode(scope: string, mode: ExecutionMode): void {

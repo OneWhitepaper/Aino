@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import pytest
 import httpx
 
-from agent.transports.aino_code.relay import CodeModelRoute
 from hermes_cli.runtime_provider import resolve_runtime_provider
 from hermes_cli.web_models import CustomEndpointUpdate
 from hermes_cli.web_routers.config_env import upsert_custom_endpoint, validate_custom_endpoint
@@ -110,8 +109,6 @@ def test_auto_detects_actual_model_protocol_and_saved_route_uses_it(protocol_end
     assert runtime["api_mode"] == expected
     assert runtime["base_url"] == base and runtime["api_key"] == "secret-fixture-key"
     if expected == "codex_responses":
-        route = CodeModelRoute.from_agent(SimpleNamespace(**(runtime | {"model": "fixture-model"})))
-        assert route.base_url == base and route.model == "fixture-model"
         assert [path for path, _, _ in seen] == ["responses"]
     if expected == "anthropic_messages":
         assert seen[-1][2].get("x-api-key") == "secret-fixture-key"

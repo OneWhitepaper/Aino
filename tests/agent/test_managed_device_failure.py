@@ -69,6 +69,7 @@ def test_unversioned_lease_failure_cannot_reject_a_current_device_key():
     ('SUBSCRIPTION_EXPIRED', 'managed_subscription_expired'),
     ('DESKTOP_MODEL_NOT_ALLOWED', 'managed_model_access_denied'),
     ('DESKTOP_QUOTA_EXHAUSTED', 'managed_balance_unavailable'),
+    ('FUNDING_UNAVAILABLE', 'managed_funding_unavailable'),
 ])
 @pytest.mark.parametrize('nested', [False, True])
 def test_account_entitlement_refusal_is_not_an_upstream_auth_failure(code, reason, nested):

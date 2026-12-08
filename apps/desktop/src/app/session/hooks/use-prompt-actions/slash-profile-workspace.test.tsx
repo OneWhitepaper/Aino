@@ -8,7 +8,7 @@ import {
   type HarnessHandle as SessionActionsHandle,
   Harness as SessionActionsHarness
 } from '@/app/session/hooks/use-session-actions-harness'
-import { $executionModeRequest, requestExecutionMode, setDraftExecutionMode } from '@/store/execution-mode'
+import { $executionModeRequest, setDraftExecutionMode } from '@/store/execution-mode'
 import { $notifications } from '@/store/notifications'
 import { platformModelCatalog } from '@/store/platform-models'
 import {
@@ -111,7 +111,7 @@ async function mount() {
   return handle!
 }
 
-it('completes a profile slash after its own automatic Work/Code draft restoration without losing exact owner intent', async () => {
+it('completes a profile slash after its own automatic Work draft restoration without losing exact owner intent', async () => {
   const activation = Promise.withResolvers<void>()
   fixture.activate.mockReturnValue(activation.promise)
   const prompt = await mount()
@@ -175,7 +175,7 @@ it('reports a profile activation error even after automatic workspace restoratio
   expect($notifications.get().map(item => item.message)).not.toContain('New chats will use bot alpha.')
 })
 
-it.each(['mode', 'account'] as const)('does not revive an old slash after an explicit %s change', async change => {
+it.each(['draft', 'account'] as const)('does not revive an old slash after an explicit %s change', async change => {
   const account = platformModelCatalog().account as WritableAtom<unknown>
   account.set({ mode: 'production', account: { id: 'a' } })
   const activation = Promise.withResolvers<void>()
@@ -187,8 +187,8 @@ it.each(['mode', 'account'] as const)('does not revive an old slash after an exp
   })
   await waitFor(() => expect(fixture.activate).toHaveBeenCalledWith('alpha'))
   await act(async () => {
-    if (change === 'mode') {
-      requestExecutionMode('code')
+    if (change === 'draft') {
+      sessionActions.startFreshSessionDraft()
     } else {
       account.set({ mode: 'production', account: { id: 'b' } })
     }

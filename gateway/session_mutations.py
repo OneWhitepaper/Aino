@@ -116,6 +116,9 @@ async def mutate_session(authority, actor, ref, params):
 
 
 async def _owned_mutation(authority, actor, ref, params):
+    from gateway.session_code_retirement import require_session_work
+    if params.get('operation') not in _METADATA | {'delete', 'import'}:
+        require_session_work(authority, ref.session_id)
     if (params.get('operation') in {*_POLICY, 'compress', 'reset', 'rewind'}
             and ref.session_id not in authority.sessions and 'request_id' in params):
         _authorize_control(authority, actor, ref, params)

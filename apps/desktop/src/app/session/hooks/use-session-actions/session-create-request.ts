@@ -3,8 +3,6 @@ import { requestGatewayForAgent, retainGatewayForAgent } from '@/store/gateway'
 import type { AgentProfileRoute } from '@/store/profile'
 import type { SessionCreateResponse } from '@/types/hermes'
 
-import { confirmHandoffProvenance, requireHandoffCapability } from './handoff-contract'
-
 type RequestGateway = <T>(method: string, params?: Record<string, unknown>) => Promise<T>
 
 export async function retainSessionCreateOwner(
@@ -50,37 +48,6 @@ function rejectedField(params: Record<string, unknown>, error: unknown): string 
   )
 }
 
-function rejectsCodeContract(params: Record<string, unknown>, error: unknown): boolean {
-  return (
-    params.execution_mode === 'code' &&
-    ['execution_mode', 'cwd_explicit'].some(field =>
-      String(error).includes(`invalid params for session.create: ${field}:`)
-    )
-  )
-}
-
-async function confirmCreatedExecutionMode(
-  created: SessionCreateResponse,
-  params: Record<string, unknown>,
-  request: RequestGateway
-): Promise<SessionCreateResponse> {
-  if (params.execution_mode !== 'code' || created.info?.execution_mode === 'code') {
-    return created
-  }
-
-  const error = new Error(translateNow('executionMode.unsupportedGateway'))
-
-  // An older service may silently ignore the new field. Close only this fresh,
-  // unsubmitted runtime on its captured owner; never send the Code prompt to it.
-  try {
-    await request('session.close', { session_id: created.session_id })
-  } catch (cause) {
-    error.cause = cause
-  }
-
-  throw error
-}
-
 /** `session.create` on the captured owner route (or the window's gateway). */
 export async function createGatewaySession(
   route: AgentProfileRoute | null,
@@ -89,12 +56,8 @@ export async function createGatewaySession(
 ): Promise<SessionCreateResponse> {
   const request = sessionCreateOwnerRequest(route, false, route?.profile ?? '', requestGateway)
 
-  if (params.handoff) {
-    await requireHandoffCapability(request)
-    const created = await request<SessionCreateResponse>('session.create', params)
-    confirmHandoffProvenance(created, params)
-
-    return created
+  if (params.execution_mode === 'code' || params.handoff) {
+    throw new Error(translateNow('executionMode.retired'))
   }
 
   // One resend per dropped field: a backend predating both rejects them one at a time.
@@ -102,10 +65,6 @@ export async function createGatewaySession(
     try {
       return await request<SessionCreateResponse>('session.create', requestParams)
     } catch (error) {
-      if (rejectsCodeContract(requestParams, error)) {
-        throw new Error(translateNow('executionMode.unsupportedGateway'))
-      }
-
       const field = rejectedField(requestParams, error)
 
       if (!field) {
@@ -118,5 +77,5 @@ export async function createGatewaySession(
     }
   }
 
-  return confirmCreatedExecutionMode(await create(params), params, request)
+  return create(params)
 }

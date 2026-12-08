@@ -103,15 +103,15 @@ it('retains the home project context inside its existing card', () => {
   expect(screen.getByRole('button', { name: 'Select project' }).closest('[data-slot="composer-surface"]')).toBeTruthy()
 })
 
-it('offers Code without a project while retaining the project picker and draft', () => {
+it('ignores retired Code preferences while retaining the Work project picker and draft', () => {
   setDraftExecutionMode('code')
   render(<Composer homeLayout />)
-  const selector = screen.getByRole('button', { name: 'No project' })
+  const selector = screen.getByRole('button', { name: 'Select project' })
   fireEvent.pointerDown(selector, { button: 0, ctrlKey: false, pointerType: 'mouse' })
   expect(screen.getByRole('menuitem', { name: 'Footer project' })).toBeTruthy()
-  fireEvent.click(screen.getByRole('menuitem', { name: 'No project' }))
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
   expect($newChatWorkspaceTarget.get()).toBeNull()
   expect($currentCwd.get()).toBe('')
-  expect(getDraftExecutionMode()).toBe('code')
-  expect(screen.getByRole('button', { name: 'No project' })).toBeTruthy()
+  expect(getDraftExecutionMode()).toBe('work')
+  expect(screen.getByRole('button', { name: 'Select project' })).toBeTruthy()
 })

@@ -50,6 +50,8 @@ def policy_if_managed(policy):
     """
     if policy is None:
         return None
+    from gateway.session_code_retirement import require_policy_work
+    require_policy_work(policy)
     if policy.ignore_user_config or policy.kanban_json is not None:
         return policy
     if policy.config().get('gateway', {}).get('managed_workers') is not True:

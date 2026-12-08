@@ -4,6 +4,10 @@ type ThreadCopy = Translations['assistant']['thread']
 
 // The error card's per-code title and body (lib/error-surface-copy.ts), keyed by error_surface.code.
 export const enErrorCodes: ThreadCopy['errorCodes'] = {
+  managed_funding_unavailable: {
+    title: 'Funding not authorized for this request',
+    body: 'Check the payment source, model access, and available reservation budget in My Account. A positive balance alone may not cover the request reservation. Aino has not automatically resent the request.'
+  },
   managed_operation_unknown: {
     title: 'Request outcome unconfirmed',
     body: 'The complete response was not received. Your conversation and any partial reply are saved. The request may have executed, so Aino has not automatically resent it. Check any completed actions before deciding whether to send again.'

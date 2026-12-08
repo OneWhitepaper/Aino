@@ -82,11 +82,7 @@ def _reset_runtime():
 @pytest.mark.parametrize("value", ["", "bogus", "auto", "codex_app_server"])
 def test_model_runtime_flag_is_codex_runtime_on_cli_and_gateway(value, monkeypatch):
     import cli as cli_module
-    from hermes_cli import codex_runtime_switch as crs
     # The real parse + persist, never the developer's codex install or its ~/.codex/config.toml.
-    monkeypatch.setattr(crs, "check_codex_binary_ok", lambda *a, **k: (True, "0.130.0"))
-    report = MagicMock(migrated=[], migrated_plugins=[], plugin_query_error=None, wrote_permissions_default=None)
-    monkeypatch.setattr("hermes_cli.codex_runtime_plugin_migration.migrate", lambda config: report)
     lines = []
     monkeypatch.setattr(cli_module, "_cprint", lambda text="", *a, **k: lines.append(str(text)))
     cli, _ = _cli()

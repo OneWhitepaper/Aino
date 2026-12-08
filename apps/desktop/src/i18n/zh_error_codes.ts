@@ -4,6 +4,10 @@ type ThreadCopy = Translations['assistant']['thread']
 
 // The error card's per-code title and body (lib/error-surface-copy.ts), keyed by error_surface.code.
 export const zhErrorCodes: Partial<ThreadCopy['errorCodes']> = {
+  managed_funding_unavailable: {
+    title: '本次请求未通过扣费授权',
+    body: '请到“我的账户”检查扣费来源、模型权限和本次请求的预留额度。有余额也可能不足以覆盖请求预留额度，Aino 没有自动重发。'
+  },
   managed_operation_unknown: {
     title: '本次请求结果未确认',
     body: '未收到完整回复，聊天记录和已收到的内容均已保留。请求可能已经执行，Aino 未自动重发。请先检查已执行操作的结果，再决定是否重新发送。'

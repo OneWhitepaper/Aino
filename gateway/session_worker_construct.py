@@ -161,6 +161,8 @@ def route_runtime(policy, frozen, model, key, *, fallback=True):
         frozen_runtime_config, resolve_runtime_provider, resolve_runtime_with_fallback,
     )
     from hermes_cli.runtime_provider_custom import _resolve_named_custom_runtime
+    from agent.code_retirement import require_work_execution
+    require_work_execution(execution_mode=policy.execution_mode, config=frozen)
     provider = (frozen.get('model') or {}).get('provider')
     launch_url = json.loads(policy.request_json).get('base_url')
     if launch_url:
@@ -186,7 +188,7 @@ def route_runtime(policy, frozen, model, key, *, fallback=True):
         # route's own ``fallback_providers`` before the turn is refused. Only a launch URL is
         # explicit (classic one-shot parity): the frozen ``model.base_url`` is resolved by
         # the provider chain, which keeps the credential pool an explicit URL would drop.
-        if not fallback or policy.execution_mode == 'code':
+        if not fallback:
             # Takes no config argument: it reads `frozen` only through the frozen_runtime_config scope above, so it must stay inside that `with`.
             return resolve_runtime_provider(requested=provider, target_model=model,
                 explicit_base_url=launch_url, explicit_api_key=key), None
@@ -206,6 +208,8 @@ def worker_route(policy, construct):
     A primary AuthError walks the chain the agent will actually get: the owner's per-turn
     ``construct_v1`` chain (an ordinary session's refreshed profile fallbacks) when it was sent,
     the frozen snapshot's otherwise (older owner)."""
+    from gateway.session_code_retirement import require_policy_work
+    require_policy_work(policy)
     frozen, model = policy.effective()
     if 'fallback_model' in construct:
         frozen = {**frozen, 'fallback_providers': construct['fallback_model'] or [], 'fallback_model': None}

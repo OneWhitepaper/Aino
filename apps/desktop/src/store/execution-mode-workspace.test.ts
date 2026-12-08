@@ -52,13 +52,13 @@ function draft(mode: 'work' | 'code', key: string, cwd: string, project: string,
 }
 
 describe('mode workspace ownership', () => {
-  it('restores independent draft pointers, explicit workspace and model after two switches', () => {
+  it('keeps the Work draft, attachments and model unchanged when retired Code is requested', () => {
     draft('work', '__new__:work', '', '__no_project__', 'writer')
     stashSessionDraft('__new__:work', 'Unsent report', [{ id: 'a', kind: 'file', label: 'Report', path: '/report.md' }])
+    modes.rememberExecutionWorkspace()
     modes.requestExecutionMode('code')
-    draft('code', '__new__:code', '/repo', 'p_code', 'coder')
-    stashSessionDraft('__new__:code', 'Unsent patch', [])
-    modes.requestExecutionMode('work')
+    expect(modes.$executionModeRequest.get()).toBeNull()
+    expect(modes.getDraftExecutionMode()).toBe('work')
     expect(modes.getExecutionWorkspace('work')).toMatchObject({
       sessionId: null,
       projectScope: '__no_project__',
@@ -66,16 +66,11 @@ describe('mode workspace ownership', () => {
         key: '__new__:work',
         cwd: '',
         workspaceTarget: null,
-        model: { model: 'writer', provider: 'custom:fixture', source: 'manual' }
+        model: { model: 'writer', provider: 'custom:fixture' }
       }
     })
-    expect(modes.getExecutionWorkspace('code')).toMatchObject({
-      sessionId: null,
-      projectScope: 'p_code',
-      draft: { key: '__new__:code', cwd: '/repo', workspaceTarget: '/repo', model: { model: 'coder' } }
-    })
+    expect(modes.getExecutionWorkspace('code')).toBeNull()
     expect(takeSessionDraft('__new__:work')).toMatchObject({ text: 'Unsent report', attachments: [{ id: 'a' }] })
-    expect(takeSessionDraft('__new__:code')?.text).toBe('Unsent patch')
   })
 
   it('selects saved Code history without replacing the inactive Work draft or model', () => {
@@ -95,7 +90,7 @@ describe('mode workspace ownership', () => {
   it('ignores a background mode publication for the foreground draft', () => {
     draft('code', '__new__:code', '/repo', 'p_code', 'coder')
     modes.rememberSessionExecutionMode('background-work', 'work')
-    expect(modes.getDraftExecutionMode()).toBe('code')
+    expect(modes.getDraftExecutionMode()).toBe('work')
   })
 
   it('isolates explicit draft owners, including same profile on another source', () => {
@@ -112,19 +107,20 @@ describe('mode workspace ownership', () => {
   })
 
   it('reloads mode and workspace pointers from persistence', async () => {
-    draft('code', '__new__:reload', '/repo', 'p_code', 'coder')
+    draft('work', '__new__:reload', '/repo', 'p_code', 'coder')
     modes.rememberExecutionWorkspace()
     const scope = modes.$executionModeScope.get()
     vi.resetModules()
     const modulePath = './execution-mode/workspaces'
     const reloaded = await import(/* @vite-ignore */ modulePath)
-    expect(reloaded.readModeWorkspace(scope, 'code')?.draft?.key).toBe('__new__:reload')
-    expect(reloaded.readModePreference(scope)).toBe('code')
+    expect(reloaded.readModeWorkspace(scope, 'work')?.draft?.key).toBe('__new__:reload')
+    expect(reloaded.readModePreference(scope)).toBe('work')
   })
 })
 
 it('coalesces two mode requests before navigation without copying the outgoing draft into Code', () => {
   draft('work', '__new__:rapid', '/docs', 'p_docs', 'writer')
+  modes.rememberExecutionWorkspace()
   modes.requestExecutionMode('code')
   modes.requestExecutionMode('work')
   expect(modes.getExecutionWorkspace('code')).toBeNull()

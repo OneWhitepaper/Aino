@@ -1,3 +1,4 @@
+import { JsonRpcGatewayError } from '@hermes/shared'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $connectionsRegistry } from './connections'
@@ -63,7 +64,7 @@ describe('read-only stored-transcript resume (#94724 no-owner recovery)', () => 
 
     if (outcome.mode === 'read-only') {
       expect(outcome.transcript).toBe(transcript)
-      expect(outcome.error.name).toBe('SessionOwnerResolutionError')
+      expect((outcome.error as Error).name).toBe('SessionOwnerResolutionError')
     }
 
     // The whole point of the recovery path: NO gateway routing happened.
@@ -181,4 +182,25 @@ describe('read-only cron runs (#88443 zombie cron session)', () => {
     expect(isCronRunReadOnly('')).toBe(false)
     expect($cronRunReadOnlyVerdicts.get().size).toBe(0)
   })
+})
+
+it('keeps retired Code history readable without converting it into a live Work runtime', async () => {
+  const error = new JsonRpcGatewayError('Aino Code has been retired', { data: { reason: 'code_mode_retired' } })
+  const transcript = { messages: [{ role: 'user', content: 'Keep this project history' }] }
+
+  const outcome = await resumeWithStoredTranscriptFallback(
+    'retired-history',
+    async () => {
+      throw error
+    },
+    async () => transcript
+  )
+
+  expect(outcome.mode).toBe('read-only')
+
+  if (outcome.mode === 'read-only') {
+    expect(outcome.transcript).toBe(transcript)
+  }
+
+  expect(isStoredTranscriptReadOnly('retired-history')).toBe(true)
 })

@@ -10,7 +10,7 @@ import type { NotificationCenterTranslations } from './notification-center'
 // Partial locales use `defineLocale()` to fall back to English with typed keys.
 import type { ToolPanelCopy } from './tool-panel'
 import type { ArtifactCardCopy, ArtifactPreviewCopy, ArtifactsCopy } from './types/artifacts'
-import type { AccountLoginCopy, AccountPageTranslations } from './types_account_page'
+import type { AccountLoginCopy, AccountSurfaceTranslations } from './types_account_page'
 import type { AppTourTranslations } from './types_app_tour'
 import type { ApprovalCopy } from './types_approval'
 import type { BackupTransferTranslations } from './types_backup_transfer'
@@ -72,12 +72,11 @@ interface ModeOptionCopy {
   description: string
 }
 
-export interface UpstreamTranslations extends NoticeTranslations {
+export interface UpstreamTranslations extends NoticeTranslations, AccountSurfaceTranslations {
   toolPanel: ToolPanelCopy
   appearancePage: AppearancePageCopy
   executionMode: ExecutionModeCopy
   workspacePage: WorkspacePageCopy
-  accountPage: AccountPageTranslations
   /** Shared-metrics consent: first-run dialog + Settings › Safety toggles. */
   sharedMetrics: SharedMetricsTranslations
   /** A profile a plugin runs in a sandbox: its planned start, restart and stop. */

@@ -47,7 +47,14 @@ export function createPlatformSignInRecovery(): () => Promise<void> {
 
 /** One deterministic recovery policy shared by pre-submit and retained turn errors. */
 export function platformRecoveryActionForCode(code: string): PlatformRecoveryAction | null {
-  if (['managed_billing_unavailable', 'managed_subscription_expired', 'managed_model_access_denied'].includes(code)) {
+  if (
+    [
+      'managed_billing_unavailable',
+      'managed_subscription_expired',
+      'managed_model_access_denied',
+      'managed_funding_unavailable'
+    ].includes(code)
+  ) {
     return 'account-models'
   }
 
@@ -160,7 +167,8 @@ export function platformErrorSurface(error: unknown): ErrorSurface | null {
     error.code === 'managed_balance_unavailable' ||
     error.code === 'managed_billing_unavailable' ||
     error.code === 'managed_subscription_expired' ||
-    error.code === 'managed_model_access_denied'
+    error.code === 'managed_model_access_denied' ||
+    error.code === 'managed_funding_unavailable'
       ? 'billing'
       : error.code === 'managed_auth_unavailable' ||
           error.code === 'RECENT_AUTH_REQUIRED' ||

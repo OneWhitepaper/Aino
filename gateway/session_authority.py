@@ -229,6 +229,9 @@ class SessionAuthority:
             raise AuthorityRefusal('profile_mismatch')
         if capability not in actor.capabilities:
             raise AuthorityRefusal('permission_denied')
+        if capability != 'session:read':
+            from gateway.session_code_retirement import require_session_work
+            require_session_work(self, ref.session_id)
         if ref.session_id not in self.sessions:
             store = authority_persistence(self)
             row = store.sessions.get(ref.session_id)
@@ -1174,6 +1177,8 @@ class SessionAuthority:
             return live.controls.respond(ref.session_id, generation, prompt_id, response, kind=kind)
 
     async def _claim_next(self, ref, live):
+        from gateway.session_code_retirement import require_session_work
+        require_session_work(self, ref.session_id)
         # False asks the pump to re-read after a queued head changed during preflight.
         async with live.claim_gate, live.mutation_lock:
             store = authority_persistence(self)

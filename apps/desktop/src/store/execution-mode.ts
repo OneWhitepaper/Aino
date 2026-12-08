@@ -1,6 +1,7 @@
 import { atom, computed } from 'nanostores'
 
-import { executionMode, type ExecutionMode } from '@/lib/execution-mode'
+import { executionMode, type ExecutionMode, hasRetiredExecution } from '@/lib/execution-mode'
+import { useStoresSelector } from '@/lib/use-session-slice'
 
 import { $freshDraftKey } from './composer'
 import { getComposerModelSelection } from './composer-model-selection'
@@ -43,7 +44,7 @@ import {
   sessionMatchesStoredId
 } from './session'
 import { $focusedSessionIsTile } from './session-focus'
-import { $sessionTiles } from './session-states'
+import { $sessionStates, $sessionTiles } from './session-states'
 
 const $account = platformModelCatalog().account
 const $sessionModes = atom<Record<string, ExecutionMode>>({})
@@ -123,9 +124,7 @@ export const $currentExecutionMode = computed(
   }
 )
 
-export const $executionModeFilter = computed([$executionModeScope, $modeWorkspaces], (scope, workspaces) =>
-  workspaces[scope]?.filter === 'all' ? ('all' as const) : ('current' as const)
-)
+export const $executionModeFilter = computed([$executionModeScope, $modeWorkspaces], () => 'all' as const)
 
 export function setExecutionModeFilter(filter: 'current' | 'all'): void {
   writeModeFilter($executionModeScope.get(), filter)
@@ -136,6 +135,10 @@ export function getDraftExecutionMode(): ExecutionMode {
 }
 
 export function setDraftExecutionMode(mode: ExecutionMode): void {
+  if (mode === 'code') {
+    return
+  }
+
   const scope = $draftExecutionScope.get()
   writeDraftMode(scope, mode)
   writeModePreference(scope, mode)
@@ -227,6 +230,10 @@ export const $executionModeRequest = atom<ExecutionModeRequest | null>(null)
 
 /** Restore a mode's workspace. Opening saved history uses its own normal resume path. */
 export function requestExecutionMode(mode: ExecutionMode): void {
+  if (mode === 'code') {
+    return
+  }
+
   if (mode === $currentExecutionMode.get() && !$executionModeRequest.get()) {
     return
   }
@@ -238,4 +245,18 @@ export function requestExecutionMode(mode: ExecutionMode): void {
   const scope = $executionModeScope.get()
   writeModePreference(scope, mode)
   $executionModeRequest.set({ scope, mode, owner: executionWorkspaceOwner(scope, $executionForegroundId.get()) })
+}
+
+export function useRetiredCodeSession(
+  runtimeId: string | null | undefined,
+  storedId: string | null | undefined
+): boolean {
+  return useStoresSelector(
+    [$sessionStates, $sessions, $cronSessions, $messagingSessions, $unlistedSessionOwnerRows],
+    () =>
+      hasRetiredExecution(
+        runtimeId ? $sessionStates.get()[runtimeId] : null,
+        storedId ? ownerLookupSessionRows().find(row => row.id === storedId || row._lineage_root_id === storedId) : null
+      )
+  )
 }

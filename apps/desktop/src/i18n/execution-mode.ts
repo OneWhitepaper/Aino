@@ -1,6 +1,7 @@
 import type { BundledLocale } from './types'
 
 export interface ExecutionModeCopy {
+  retired: string
   work: string
   code: string
   workLabel: string
@@ -21,6 +22,7 @@ const names = { work: 'Aino Work', code: 'Aino Code', workLabel: 'Work', codeLab
 export const executionModeCopy: Record<BundledLocale, ExecutionModeCopy> = {
   en: {
     ...names,
+    retired: 'Aino Code has been retired. Its history is read-only. Start a new Work chat to continue.',
     sessionFilter: 'Session modes',
     currentMode: 'Current mode',
     allModes: 'All modes',
@@ -33,6 +35,7 @@ export const executionModeCopy: Record<BundledLocale, ExecutionModeCopy> = {
   },
   zh: {
     ...names,
+    retired: 'Aino Code 已移除，历史对话仅供查看。请新建 Work 对话继续处理。',
     sessionFilter: '会话模式',
     currentMode: '当前模式',
     allModes: '所有模式',
@@ -45,6 +48,7 @@ export const executionModeCopy: Record<BundledLocale, ExecutionModeCopy> = {
   },
   'zh-hant': {
     ...names,
+    retired: 'Aino Code 已移除，歷史對話僅供檢視。請建立 Work 對話繼續處理。',
     sessionFilter: '對話模式',
     currentMode: '目前模式',
     allModes: '所有模式',
@@ -57,6 +61,7 @@ export const executionModeCopy: Record<BundledLocale, ExecutionModeCopy> = {
   },
   ja: {
     ...names,
+    retired: 'Aino Code は廃止されました。履歴は読み取り専用です。新しい Work チャットを開始してください。',
     sessionFilter: 'セッションのモード',
     currentMode: '現在のモード',
     allModes: 'すべてのモード',
@@ -69,6 +74,7 @@ export const executionModeCopy: Record<BundledLocale, ExecutionModeCopy> = {
   },
   ar: {
     ...names,
+    retired: 'تم إيقاف Aino Code. السجل للقراءة فقط. ابدأ محادثة Work جديدة للمتابعة.',
     sessionFilter: 'أوضاع المحادثات',
     currentMode: 'الوضع الحالي',
     allModes: 'كل الأوضاع',
@@ -81,6 +87,7 @@ export const executionModeCopy: Record<BundledLocale, ExecutionModeCopy> = {
   },
   ru: {
     ...names,
+    retired: 'Aino Code отключён. История доступна только для чтения. Продолжите в новом чате Work.',
     sessionFilter: 'Режимы чатов',
     currentMode: 'Текущий режим',
     allModes: 'Все режимы',
@@ -93,6 +100,7 @@ export const executionModeCopy: Record<BundledLocale, ExecutionModeCopy> = {
   },
   fr: {
     ...names,
+    retired: 'Aino Code a été retiré. L’historique est en lecture seule. Démarrez un nouveau chat Work.',
     sessionFilter: 'Modes des conversations',
     currentMode: 'Mode actuel',
     allModes: 'Tous les modes',
@@ -105,6 +113,7 @@ export const executionModeCopy: Record<BundledLocale, ExecutionModeCopy> = {
   },
   de: {
     ...names,
+    retired: 'Aino Code wurde eingestellt. Der Verlauf ist schreibgeschützt. Starten Sie einen neuen Work-Chat.',
     sessionFilter: 'Gesprächsmodi',
     currentMode: 'Aktueller Modus',
     allModes: 'Alle Modi',
@@ -118,6 +127,7 @@ export const executionModeCopy: Record<BundledLocale, ExecutionModeCopy> = {
   },
   es: {
     ...names,
+    retired: 'Aino Code se ha retirado. El historial es de solo lectura. Inicia un nuevo chat Work.',
     sessionFilter: 'Modos de conversación',
     currentMode: 'Modo actual',
     allModes: 'Todos los modos',

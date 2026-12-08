@@ -1,4 +1,4 @@
-import type { PlatformCheckoutInfo, PlatformWalletSummary } from './platform-contract'
+import type { PlatformCheckoutInfo, PlatformFundingSummary, PlatformWalletSummary } from './platform-contract'
 
 function invalid(): never {
   throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' })
@@ -64,6 +64,53 @@ export function parsePlatformWalletSummary(value: unknown): PlatformWalletSummar
         unit: text(sub.unit, 32)
       }
     })
+  }
+}
+
+/** Funding preferences are independent from the personal wallet's balance. */
+export function parsePlatformFundingSummary(value: unknown): PlatformFundingSummary {
+  const data = record(value)
+  const configured = flag(data.configured)
+
+  const modes = [
+    'personal_first',
+    'personal_only',
+    'team_first',
+    'team_only',
+    'subscription_first',
+    'subscription_only'
+  ]
+
+  const mode = configured ? text(data.mode) : 'personal_first'
+
+  if (!modes.includes(mode) || !Array.isArray(data.teams) || data.teams.length > 1000) {
+    return invalid()
+  }
+
+  const selected = data.team_id == null ? null : data.teams.find(value => record(value).id === data.team_id)
+  const team = selected ? record(selected) : null
+  const sharedModes = ['balance_first', 'subscription_first', 'balance_only', 'subscription_only']
+
+  if (team && !sharedModes.includes(text(team.shared_mode))) {
+    return invalid()
+  }
+
+  return {
+    configured,
+    mode: mode as PlatformFundingSummary['mode'],
+    allow_personal_balance: flag(data.allow_personal_balance),
+    allow_personal_subscription: flag(data.allow_personal_subscription),
+    team: team
+      ? {
+          name: text(team.name),
+          status: text(team.status, 64),
+          shared_mode: team.shared_mode as NonNullable<PlatformFundingSummary['team']>['shared_mode'],
+          available_balance: decimal(team.available_balance, true),
+          spent: decimal(team.spent),
+          spend_limit: team.spend_limit === null ? null : decimal(team.spend_limit),
+          remaining_limit: team.remaining_limit === null ? null : decimal(team.remaining_limit, true)
+        }
+      : null
   }
 }
 

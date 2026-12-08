@@ -82,14 +82,3 @@ def test_nous_rate_guard_fallback_logs(monkeypatch, caplog):
         )
     assert verdict.action == "break"
     assert len(_switch_lines(caplog)) == 1 and _switch_lines(caplog)[0].startswith("Nous rate limit recorded")
-
-
-def test_codex_app_server_fallback_logs_its_trigger(caplog):
-    from agent.turn_recovery import activate_codex_app_server_fallback
-
-    agent = _agent(switches=True)
-    agent._has_pending_fallback.return_value = True
-    with caplog.at_level(logging.WARNING, logger="agent.conversation_loop"):
-        assert activate_codex_app_server_fallback(agent, {"error": "429 Too Many Requests"}) is True
-    agent._try_activate_fallback.assert_called_once_with(reason=FailoverReason.rate_limit)
-    assert _switch_lines(caplog) == ["Codex app-server turn failed (rate_limit: 429 Too Many Requests) — switched to fallback"]

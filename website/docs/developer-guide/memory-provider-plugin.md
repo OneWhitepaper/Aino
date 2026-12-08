@@ -298,9 +298,8 @@ is suppressed while the gate is armed, post-turn micro-compaction
 exchanges into a rolling summary with no checkpoint hook in its path), the
 proactive tool-result prune (`compression.proactive_prune_tokens`) is
 suppressed at its call site (off by default, so a default install has nothing
-to suppress there), and the `codex_app_server` API mode is refused at agent
-init — the codex agent compacts its own thread with no truthful
-pre-compaction boundary, so a required checkpoint cannot be guaranteed there.
+to suppress there), and the retired `codex_app_server` API mode is always refused at agent
+init. Aino no longer executes standalone Code sessions.
 A plugin context engine's `compress()` is covered too: the host calls
 `on_pre_compress()` before it. Not covered: a plugin context engine that
 removes or rewrites host-transcript messages outside `compress()` (from

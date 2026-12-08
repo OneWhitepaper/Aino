@@ -1,4 +1,8 @@
-import { parsePlatformCheckoutInfo, parsePlatformWalletSummary } from './platform-billing-contract'
+import {
+  parsePlatformCheckoutInfo,
+  parsePlatformFundingSummary,
+  parsePlatformWalletSummary
+} from './platform-billing-contract'
 import type {
   PaymentQuote,
   PaymentQuoteInput,
@@ -602,7 +606,21 @@ export function createPlatformClient({
       return parsePlatformUsagePage(await request('GET', `/usage?${query}`, undefined, token))
     },
     async walletSummary(token) {
-      return parsePlatformWalletSummary(await request('GET', '/desktop/billing-summary', undefined, token))
+      const [wallet, funding] = await Promise.all([
+        request('GET', '/desktop/billing-summary', undefined, token).then(parsePlatformWalletSummary),
+        request('GET', '/user/funding', undefined, token)
+          .then(parsePlatformFundingSummary)
+          .catch(error => {
+            if (error instanceof PlatformClientError && error.authentication) {
+              throw error
+            }
+
+            // Older servers or failed reads must not imply that personal funds are selected.
+            return null
+          })
+      ])
+
+      return { ...wallet, funding }
     },
     async checkoutInfo(token) {
       const [info, summary] = await Promise.all([

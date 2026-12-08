@@ -126,9 +126,9 @@ module.exports = {
     output: 'release'
   },
   files: ['dist/**', 'assets/**', 'public/**', 'package.json'],
-  beforeBuild: channelRequest ? async () => {
-    await require(path.join(__dirname, 'scripts/before-build.mjs')).default()
-    stageChannelManifest(__dirname, channelRequest)
+  beforeBuild: channelRequest ? async (/** @type {import('app-builder-lib').BeforeBuildContext} */ context) => {
+    await require(path.join(__dirname, 'scripts/before-build.mjs')).default(context)
+    if (context.platform.nodeName === 'win32') stageChannelManifest(__dirname, channelRequest)
     return false
   } : 'scripts/before-build.mjs',
   beforePack: 'scripts/before-pack.mjs',

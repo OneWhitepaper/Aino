@@ -1,10 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, waitFor } from '@testing-library/react'
 import type { WritableAtom } from 'nanostores'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
 import { Harness, type HarnessHandle } from '@/app/session/hooks/use-session-actions-harness'
-import { ExecutionModeSwitcher } from '@/app/shell/execution-mode-switcher'
 import { announceGoneSessionDraft, freshDraftScope, stashSessionDraft, takeSessionDraft } from '@/store/composer'
 import { getComposerModelSelection } from '@/store/composer-model-selection'
 import {
@@ -18,23 +17,17 @@ import {
 import { $activeGatewayProfile, $newChatProfile, $newChatRoute } from '@/store/profile'
 import { $projectScope, ALL_PROJECTS } from '@/store/project-scope'
 import {
-  $currentCwd,
-  $currentCwdExplicit,
   $freshDraftReady,
   $gatewayState,
-  $newChatWorkspaceTarget,
   $selectedStoredSessionId,
-  $sessionResumeRequest,
   $sessions,
   $workspaceCwdOwner,
   setConnection,
   setCurrentModel,
   setCurrentModelSource,
-  setCurrentProvider,
-  setNewChatWorkspaceTarget
+  setCurrentProvider
 } from '@/store/session'
-import { $removedSessionIds, tombstoneSessions } from '@/store/session-removal'
-import { $sessionStates } from '@/store/session-states'
+import { $removedSessionIds } from '@/store/session-removal'
 import { makeSessionInfo } from '@/test/session-info'
 
 import type { PlatformAccountSnapshot } from '../../../../shared/platform-contract'
@@ -98,75 +91,25 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-it('restores two fresh workspaces through the real fresh-session lifecycle without clearing stashed attachments', async () => {
+it('ignores retired Code navigation without changing the Work draft or its attachments', async () => {
   await mount()
-  const workKey = freshDraftScope()
+  const key = freshDraftScope()
   await act(async () => {
     setCurrentModel('writer')
     setCurrentProvider('custom:writer')
     setCurrentModelSource('manual')
-    setNewChatWorkspaceTarget(null)
-    stashSessionDraft(workKey, 'Report draft', [{ id: 'report', kind: 'file', label: 'Report', path: '/report.txt' }])
+    stashSessionDraft(key, 'Report draft', [{ id: 'report', kind: 'file', label: 'Report', path: '/report.txt' }])
+    requestExecutionMode('code')
   })
-  await act(async () => requestExecutionMode('code'))
-  expect(freshDraftScope()).not.toBe(workKey)
-  const codeKey = freshDraftScope()
-  await act(async () => {
-    $projectScope.set('p_code')
-    $currentCwd.set('/repo')
-    $currentCwdExplicit.set(true)
-    setNewChatWorkspaceTarget('/repo')
-    setCurrentModel('coder')
-    setCurrentProvider('custom:coder')
-    setCurrentModelSource('manual')
-    stashSessionDraft(codeKey, 'Patch draft', [])
-  })
-  await act(async () => requestExecutionMode('work'))
-  expect(freshDraftScope()).toBe(workKey)
-  expect(takeSessionDraft(freshDraftScope())).toMatchObject({ text: 'Report draft', attachments: [{ id: 'report' }] })
-  expect(getComposerModelSelection()).toEqual({ model: 'writer', provider: 'custom:writer', source: 'manual' })
-  expect($newChatWorkspaceTarget.get()).toBeNull()
-  await act(async () => requestExecutionMode('code'))
-  expect(freshDraftScope()).toBe(codeKey)
-  expect(takeSessionDraft(freshDraftScope()).text).toBe('Patch draft')
-  expect($currentCwd.get()).toBe('/repo')
-  expect($currentCwdExplicit.get()).toBe(true)
-  expect($projectScope.get()).toBe('p_code')
-  expect(getComposerModelSelection().model).toBe('coder')
-  expect(rpc).not.toHaveBeenCalled()
-})
-
-it('restores saved history via its captured owner while background work keeps running; deleted targets recover to the mode draft', async () => {
-  await mount()
-  const workKey = freshDraftScope()
-  await act(async () => requestExecutionMode('code'))
-  const codeKey = freshDraftScope()
-  await act(async () => {
-    $sessions.set([makeSessionInfo({ id: 'code-chat', execution_mode: 'code' })])
-    $selectedStoredSessionId.set('code-chat')
-    $workspaceCwdOwner.set('code-chat')
-    $sessionStates.set({ running: { busy: true, storedSessionId: 'code-chat' } } as never)
-  })
-  await act(async () => requestExecutionMode('work'))
-  expect(freshDraftScope()).toBe(workKey)
-  expect($sessionStates.get().running.busy).toBe(true)
-  await act(async () => requestExecutionMode('code'))
-  expect($sessionResumeRequest.get()).toMatchObject({ sessionId: 'code-chat', ownerRoute: { profile: 'default' } })
-  await act(async () => {
-    $selectedStoredSessionId.set('code-chat')
-    tombstoneSessions(['code-chat'])
-    requestExecutionMode('work')
-  })
-  await act(async () => requestExecutionMode('code'))
-  expect($selectedStoredSessionId.get()).toBeNull()
-  expect(freshDraftScope()).toBe(codeKey)
-  expect(getDraftExecutionMode()).toBe('code')
+  expect(freshDraftScope()).toBe(key)
+  expect(getDraftExecutionMode()).toBe('work')
+  expect(takeSessionDraft(key)).toMatchObject({ text: 'Report draft', attachments: [{ id: 'report' }] })
+  expect(getComposerModelSelection().model).toBe('writer')
   expect(rpc).not.toHaveBeenCalled()
 })
 
 it('recovers persisted mode draft on a remount', async () => {
   await mount()
-  await act(async () => requestExecutionMode('code'))
   const key = freshDraftScope()
   await act(async () => {
     setCurrentModel('restore-me')
@@ -174,7 +117,7 @@ it('recovers persisted mode draft on a remount', async () => {
     setCurrentModelSource('manual')
     stashSessionDraft(key, 'Reload draft', [])
   })
-  expect(getExecutionWorkspace('code')?.draft?.model.model).toBe('restore-me')
+  expect(getExecutionWorkspace('work')?.draft?.model.model).toBe('restore-me')
   cleanup()
   setCurrentModel('')
   setCurrentProvider('')
@@ -182,7 +125,7 @@ it('recovers persisted mode draft on a remount', async () => {
   expect($gatewayState.get()).toBe('open')
   await mount()
   await waitFor(() => expect(getComposerModelSelection().model).toBe('restore-me'))
-  expect(getDraftExecutionMode()).toBe('code')
+  expect(getDraftExecutionMode()).toBe('work')
   expect(takeSessionDraft(freshDraftScope()).text).toBe('Reload draft')
 })
 
@@ -214,50 +157,6 @@ it('switches account ownership without adopting the outgoing draft or selected h
   await act(async () => account.set({ mode: 'production', account: { id: 'owner-b' } } as never))
   expect($selectedStoredSessionId.get()).toBeNull()
   account.set(null)
-})
-
-it('keeps the restored mode while its saved session is outside the loaded history page', async () => {
-  await mount()
-  await act(async () => requestExecutionMode('code'))
-  await act(async () => {
-    $sessions.set([makeSessionInfo({ id: 'outside-page', execution_mode: 'code' })])
-    $selectedStoredSessionId.set('outside-page')
-    $workspaceCwdOwner.set('outside-page')
-  })
-  await act(async () => requestExecutionMode('work'))
-  await act(async () => $sessions.set([]))
-  await act(async () => requestExecutionMode('code'))
-  await act(async () => $selectedStoredSessionId.set('outside-page'))
-  expect(getDraftExecutionMode()).toBe('code')
-})
-
-it('uses the mode draft only after authoritative missing-history recovery, never while resume is pending', async () => {
-  await mount()
-  await act(async () => requestExecutionMode('code'))
-  const codeKey = freshDraftScope()
-  await act(async () => {
-    setCurrentModel('code-draft-model')
-    setCurrentProvider('custom:code')
-    setCurrentModelSource('manual')
-  })
-  await act(async () => {
-    $sessions.set([makeSessionInfo({ id: 'missing-code', execution_mode: 'code' })])
-    $selectedStoredSessionId.set('missing-code')
-    $workspaceCwdOwner.set('missing-code')
-  })
-  await act(async () => requestExecutionMode('work'))
-  const workKey = freshDraftScope()
-  await act(async () => requestExecutionMode('code'))
-  // Navigation has been requested; the route resume still owns resolution.
-  expect(freshDraftScope()).toBe(workKey)
-  await act(async () => $selectedStoredSessionId.set('missing-code'))
-  const { announceGoneSessionDraft } = await import('@/store/composer')
-  await act(async () => {
-    announceGoneSessionDraft('missing-code')
-    actions.startFreshSessionDraft(true)
-  })
-  expect(freshDraftScope()).toBe(codeKey)
-  expect(getComposerModelSelection().model).toBe('code-draft-model')
 })
 
 it('discards a mode request from the previous account so the new owner keeps recording its workspace', async () => {
@@ -293,11 +192,8 @@ it('leaves a Code session for the Work draft even when its mode arrives after se
     rememberSessionExecutionMode('code-before-metadata', 'code')
   })
   navigate.mockClear()
-  render(<ExecutionModeSwitcher />)
-  fireEvent.keyDown(screen.getByRole('button', { name: 'Switch Aino mode: Aino Code' }), { key: 'ArrowDown' })
-  fireEvent.click(await screen.findByRole('menuitemradio', { name: /^Aino Work/ }))
+  await act(async () => requestExecutionMode('work'))
   await waitFor(() => expect($selectedStoredSessionId.get()).toBeNull())
-  expect(screen.getByRole('button', { name: 'Switch Aino mode: Aino Work' })).toBeTruthy()
   expect(getDraftExecutionMode()).toBe('work')
   expect(freshDraftScope()).toBe(workDraft)
   expect(navigate).toHaveBeenCalledWith('/', { replace: false })

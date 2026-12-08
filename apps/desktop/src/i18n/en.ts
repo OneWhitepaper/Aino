@@ -6068,6 +6068,25 @@ export const en: Translations = {
   },
 
   platformWallet: {
+    personalAvailable: 'Personal wallet balance',
+    fundingSource: 'Current funding order',
+    fundingUnknown: 'Unable to confirm the funding source. Personal balance may not be available for this request.',
+    personalNotSelected: 'Personal wallet balance will not be used for current requests.',
+    team: 'Selected team',
+    teamBalance: 'Team wallet balance',
+    memberRemaining: 'Your remaining team allowance',
+    reservationNotice:
+      'Already excludes spent and reserved amounts. Each request still requires sufficient funding authorization.',
+    teamInactive: 'Team membership is not active.',
+    teamUnavailable: 'No usable team is selected; personal funds will not be used automatically.',
+    fundingModes: {
+      personal_first: 'Personal balance first',
+      personal_only: 'Personal balance only',
+      team_first: 'Team allowance first',
+      team_only: 'Team allowance only',
+      subscription_first: 'Subscription first',
+      subscription_only: 'Subscription only'
+    },
     title: 'Aino wallet',
     available: 'Available balance',
     frozen: 'Frozen balance',

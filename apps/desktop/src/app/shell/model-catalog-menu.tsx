@@ -16,7 +16,6 @@ import {
 } from 'react'
 
 import { getApiRequestConnection } from '@/api/client'
-import { CodeModelStatus } from '@/components/code-model-status'
 import { desktopUsageLevel, PlanLimitLine, UsageLevelTag } from '@/components/model-picker'
 import { PlatformModelList, type PlatformModelListProps } from '@/components/platform-model-list'
 import { ProviderStatusChip } from '@/components/provider-status-chip'
@@ -1508,7 +1507,6 @@ function ModelFamilyRow({
             </Badge>
           ) : null}
         </span>
-        <CodeModelStatus model={activeId ?? family.id} provider={provider.slug} providers={[provider]} />
         <ModelResetBadge time={limit.reset} />
         {loadProgress ? (
           <span className="flex shrink-0 items-center gap-1.5" title={copyPicker.loadingIntoMemory}>

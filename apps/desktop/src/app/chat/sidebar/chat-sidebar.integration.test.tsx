@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { MemoryRouter, useLocation, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as sessionApi from '@/api/sessions'
 import { useSessionListActions } from '@/app/session/hooks/use-session-list-actions'
 import { PaneVisibleContext } from '@/components/pane-shell/pane-visibility'
 import { group, split } from '@/components/pane-shell/tree/model'
@@ -71,7 +72,8 @@ const renderSidebar = (
   onNewSessionInWorkspace = noop,
   onNavigate = noop,
   onRetrySessions: () => Promise<void> = noopAsync,
-  visible = true
+  visible = true,
+  onResumeSession: (sessionId: string, session?: hermes.SessionInfo) => void = noop
 ) =>
   render(
     <MemoryRouter initialEntries={[pathname]}>
@@ -87,7 +89,7 @@ const renderSidebar = (
             onNavigate={onNavigate}
             onNewSessionInWorkspace={onNewSessionInWorkspace}
             onNewSessionSplit={noop}
-            onResumeSession={noop}
+            onResumeSession={onResumeSession}
             onRetrySessions={onRetrySessions}
             onTriggerCronJob={noopAsync}
           />
@@ -217,7 +219,7 @@ describe('ChatSidebar navigation activity', () => {
     }
   )
 
-  it('filters current/all modes in recents and pins, treating legacy rows as Work', () => {
+  it('keeps Work and retired Code history reachable in recents and pins despite a saved current-mode filter', () => {
     $selectedStoredSessionId.set(null)
     setDraftExecutionMode('code')
     $sessions.set([
@@ -228,8 +230,8 @@ describe('ChatSidebar navigation activity', () => {
     ])
     $pinnedSessionIds.set(['code-pinned', 'work-pinned'])
     renderSidebar('/', 'chat')
-    expect(screen.queryByText('Work recent')).toBeNull()
-    expect(screen.queryByText('Work pinned')).toBeNull()
+    expect(screen.getByText('Work recent')).toBeTruthy()
+    expect(screen.getByText('Work pinned')).toBeTruthy()
     expect(screen.getByText('Code recent')).toBeTruthy()
     expect(screen.getByText('Code pinned')).toBeTruthy()
     act(() => setExecutionModeFilter('all'))
@@ -237,19 +239,19 @@ describe('ChatSidebar navigation activity', () => {
     expect(screen.getByText('Work pinned')).toBeTruthy()
   })
 
-  it('keeps an accessible running-work entry when its mode is filtered out', () => {
+  it('shows background work directly without a hidden-mode recovery button', () => {
     $selectedStoredSessionId.set(null)
     setDraftExecutionMode('code')
     $sessions.set([makeSessionInfo({ id: 'work-background', title: 'Background report' })])
     $sessionStates.set({ background: { storedSessionId: 'work-background', busy: true } } as never)
     renderSidebar('/', 'chat')
-    fireEvent.click(screen.getByRole('button', { name: /running.*other mode/i }))
+    expect(screen.queryByRole('button', { name: /running.*other mode/i })).toBeNull()
     expect(screen.getByText('Background report')).toBeTruthy()
     expect($sessionStates.get().background.busy).toBe(true)
     $sessionStates.set({})
   })
 
-  it('uses the same mode filter for project previews and entered project lanes', () => {
+  it('shows both Work and retired Code history in project previews and entered project lanes', () => {
     $selectedStoredSessionId.set(null)
     setDraftExecutionMode('code')
     const work = makeSessionInfo({ id: 'project-work', title: 'Project Work', cwd: '/repo' })
@@ -275,16 +277,16 @@ describe('ChatSidebar navigation activity', () => {
     ])
     $openProjectsByProfile.set({ default: [{ id: 'p_modes', path: '/repo' }] })
     renderSidebar('/', 'chat')
-    expect(screen.queryByText('Project Work')).toBeNull()
+    expect(screen.getByText('Project Work')).toBeTruthy()
     expect(screen.getByText('Project Code')).toBeTruthy()
     act(() => $projectScope.set('p_modes'))
-    expect(screen.queryByText('Project Work')).toBeNull()
+    expect(screen.getByText('Project Work')).toBeTruthy()
     expect(screen.getByText('Project Code')).toBeTruthy()
     act(() => setExecutionModeFilter('all'))
     expect(screen.getByText('Project Work')).toBeTruthy()
   })
 
-  it('filters loaded and unloaded search hits by mode', async () => {
+  it('keeps loaded and unloaded history searchable across retired execution modes', async () => {
     $selectedStoredSessionId.set(null)
     setDraftExecutionMode('code')
     $sessions.set([makeSessionInfo({ id: 'search-work', title: 'Work match' })])
@@ -319,11 +321,53 @@ describe('ChatSidebar navigation activity', () => {
       fireEvent.change(screen.getByRole('textbox', { name: 'Search sessions' }), { target: { value: 'match' } })
       const dialog = within(screen.getByRole('dialog'))
       await waitFor(() => expect(dialog.getByText('Code match')).toBeTruthy())
-      expect(dialog.queryByText('Work match')).toBeNull()
+      expect(dialog.getByText('Work match')).toBeTruthy()
       act(() => setExecutionModeFilter('all'))
       expect(dialog.getByText('Work match')).toBeTruthy()
     } finally {
       search.mockRestore()
+    }
+  })
+
+  it('shows the Aino brand without execution-mode navigation on a retired Code history row', () => {
+    $sessions.set([makeSessionInfo({ id: 'old-code', title: 'Old Code archive', execution_mode: 'code' })])
+    $selectedStoredSessionId.set('old-code')
+    const resume = vi.fn()
+    renderSidebar('/old-code', 'chat', noop, noop, noopAsync, true, resume)
+    expect(screen.getByText('Aino')).toBeTruthy()
+    expect(screen.getByText('Old Code archive')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Switch Aino mode/ })).toBeNull()
+    expect(screen.queryByRole('menuitemradio', { name: /Aino Code/ })).toBeNull()
+    fireEvent.click(screen.getByText('Old Code archive'))
+    expect(resume).toHaveBeenCalledWith('old-code', expect.objectContaining({ execution_mode: 'code' }))
+  })
+
+  it('opens retired Code history from the Archived view', async () => {
+    const session = makeSessionInfo({
+      id: 'archived-code',
+      title: 'Archived implementation',
+      execution_mode: 'code',
+      archived: true
+    })
+
+    const list = vi
+      .spyOn(sessionApi, 'listAllProfileSessions')
+      .mockResolvedValue({ sessions: [session], total: 1, limit: 100, offset: 0 })
+
+    const resume = vi.fn()
+    $sidebarShowArchived.set(true)
+
+    try {
+      renderSidebar('/', 'chat', noop, noop, noopAsync, true, resume)
+      fireEvent.click(await screen.findByText('Archived implementation'))
+      expect(resume).toHaveBeenCalledWith(
+        'archived-code',
+        expect.objectContaining({ execution_mode: 'code', archived: true })
+      )
+    } finally {
+      cleanup()
+      $sidebarShowArchived.set(false)
+      list.mockRestore()
     }
   })
 

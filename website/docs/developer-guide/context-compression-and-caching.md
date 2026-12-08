@@ -250,8 +250,8 @@ text, the focus topic or error messages.
   `gateway_hygiene` or `overflow`. An automatic caller that passes no label
   reads `auto`; a refusal before any attempt began (pool saturation) reads
   `unknown`.
-- `route` is `hermes` for the local compressor and `codex_app_server` when the
-  Codex thread owns compaction.
+- `route` is `hermes` for the local compressor. Historical records may contain
+  `codex_app_server` from the retired independent engine.
 - `commit_status` is `committed`, `aborted`, `failed`, `skipped` or `blocked`.
   A `blocked` attempt was refused by an automatic guard; its `failure_class`
   names the guard (`blocked:cooldown`, `blocked:structural_backoff`,
@@ -305,7 +305,6 @@ compression:
   min_tail_user_messages: 1  # Real user messages guaranteed in the tail (default: 1)
   codex_gpt55_autoraise: true  # gpt-5.5 on Codex OAuth: raise trigger to 85% (default: true)
   codex_gpt55_autoraise_notice: true  # Show the one-time autoraise notice (default: true)
-  codex_app_server_auto: native  # native|hermes|off for Codex app-server thread compaction
   codex_responses_native: false  # Opt-in server compaction: gpt-5.6 on OpenAI/Codex; Astra on Codex OAuth
   codex_responses_compact_threshold: null  # Server compaction trigger; only used when codex_responses_native: true
   in_place: true             # Compact on the same session id, no rotation (default: true)
@@ -334,7 +333,6 @@ auxiliary:
 | `idle_compact_after_seconds` | `0` | ≥0 seconds | Opt-in: compact up front when a session resumes after this many seconds idle (0 = disabled); the gap is measured from the newest transcript row before the turn. The gateway also runs it in the background from its housekeeping tick (`gateway/run_watchers_idle.py`, the cache-edge job with the `idle` trigger) on every route; per channel via `channel_overrides.<id>.idle_compact_after_seconds`. Skips when context ≤ threshold × target_ratio; honors cooldown/anti-thrash/lock guards |
 | `codex_gpt55_autoraise` | `true` | bool | Raise the trigger to 85% for gpt-5.4/5.5/5.6 and gpt-6 Astra on the ChatGPT Codex OAuth route (see below). Set `false` to keep the global `threshold` |
 | `codex_gpt55_autoraise_notice` | `true` | bool | Show the one-time Codex gpt-5.5 autoraise notice. Set `false` to keep the 85% autoraise but suppress the banner |
-| `codex_app_server_auto` | `native` | `native`, `hermes`, `off` | Thread-compaction mode for Codex app-server sessions (see below) |
 | `codex_responses_native` | `false` | bool | Opt in to OpenAI's server-side compaction on the Responses API. Engages for gpt-5.6-family models on the direct OpenAI API or a ChatGPT Codex subscription, and `gpt-6-astra` (including its `-900k` picker alias) on official Codex OAuth (see below) |
 | `codex_responses_compact_threshold` | `null` | `null` or positive integer | Server-side compaction trigger, read **only when `codex_responses_native: true`** — it never changes when local compression fires; the local trigger is `threshold` (ratio) capped by `threshold_tokens`. `null` follows the resolved local compression trigger with an 8,192 token safety margin. A positive integer remains absolute and only clamps downward when required. Invalid values use automatic behavior. Automatic mode falls back to `200000` when no usable local trigger exists |
 | `in_place` | `true` | bool | Compact on the same session id instead of rotating to a new one (see below) |
@@ -474,27 +472,13 @@ autoraise** described above, while `-900k` variants keep your global
 `compression.threshold` (default 50%, ~450K) — the autoraise exists to stop
 wasting a small window, which a 900K window doesn't need.
 
-### Codex app-server thread compaction
+### Historical Code thread compaction
 
-Codex app-server sessions (`api_mode: codex_app_server` — the codex CLI/agent
-runtime) are different from every other route: the codex agent owns the backing
-thread context, so Hermes' auxiliary summarizer cannot shrink it — rewriting the
-local transcript mirror leaves the real thread growing unbounded until a hard
-context reset. For this runtime, compaction goes through the app-server's own
-mechanism instead:
-
-- Manual compaction (`/compress`) asks the app-server to compact the thread
-  (`thread/compact/start`) and waits for the compaction turn to complete.
-- Automatic compaction is controlled by `compression.codex_app_server_auto`:
-  the default `native` lets the app-server decide when to compact and Hermes
-  records the resulting compaction events (compression counters, session
-  events). Set `hermes` to let Hermes' compression threshold initiate
-  app-server compaction, or `off` to disable Hermes-initiated automatic
-  compaction entirely (codex may still compact natively).
-
-Hermes' local transcript is never rewritten on this runtime — state.db records
-the compaction boundary while the visible transcript stays intact. All other
-routes (including Codex OAuth chat sessions) keep Hermes' summary compressor.
+The standalone Codex app-server engine has been removed from Aino. Historical
+Code sessions remain readable, but cannot run `/compress` or resume execution.
+Legacy `compression.codex_app_server_auto` values no longer activate a runtime.
+Ordinary Work chats, including OpenAI and Codex OAuth model connections, retain
+Hermes compression and the supported Responses compaction described below.
 
 ### Native Responses compaction (gpt-5.6 and Astra on supported routes)
 

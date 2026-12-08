@@ -6,12 +6,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from persistence.core.errors import AuthorityRefusal
+from agent.code_retirement import require_work_execution
 
 logger = logging.getLogger(__name__)
-
-
-def _native_compaction_required(policy, runtime):
-    return policy.execution_mode == 'code' or runtime.get('api_mode') == 'codex_app_server'
 
 
 def compress_request(payload):
@@ -50,8 +47,7 @@ async def prepare_compress(authority, live, payload, prepared):
     if options.get('checkpoint_required'):
         raise AuthorityRefusal('compression_checkpoint_required')
     model, runtime = authority.runner._resolve_session_agent_runtime(source=live.source, session_key=live.route)
-    if _native_compaction_required(policy, runtime):
-        raise AuthorityRefusal('runtime_coordination_required')
+    require_work_execution(execution_mode=policy.execution_mode, config=runtime)
     store = authority_persistence(authority)
     history = [m.as_openai_message() for m in store.messages.read_conversation(snapshot['target'])]
     messages = [m for m in history if m.get('role') in {'user', 'assistant', 'tool'}]

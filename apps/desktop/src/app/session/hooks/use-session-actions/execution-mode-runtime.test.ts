@@ -16,7 +16,7 @@ it('restores Code from runtime and Work from a historical row with no mode', () 
   $selectedStoredSessionId.set('code-session')
   applyRuntimeInfo({ stored_session_id: 'code-session', execution_mode: 'code' })
   expect($currentExecutionMode.get()).toBe('code')
-  expect(getDraftExecutionMode()).toBe('code')
+  expect(getDraftExecutionMode()).toBe('work')
 
   $selectedStoredSessionId.set('old-work-session')
   applyStoredSessionPreviewRuntimeInfo({ model: 'old-model' }, 'old-work-session')
@@ -32,9 +32,13 @@ it('does not switch the foreground when a background Code session reports its ru
 })
 
 it('keeps the Code badge and history preview correct before the first list refresh', () => {
-  const row = buildOptimisticSession({
-    session_id: 'new-code', info: { execution_mode: 'code' }
-  }, 'new-code')
+  const row = buildOptimisticSession(
+    {
+      session_id: 'new-code',
+      info: { execution_mode: 'code' }
+    },
+    'new-code'
+  )
 
   expect(row.execution_mode).toBe('code')
   $sessions.set([row])

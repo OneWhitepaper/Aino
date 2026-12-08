@@ -407,3 +407,15 @@
     padding-inline: 1rem;
   }
 }
+
+.account-wallet-funding {
+  display: grid;
+  gap: 0.375rem;
+  margin-top: 1rem;
+  font-size: 0.875rem;
+  color: var(--ui-text-secondary);
+}
+
+.account-wallet-funding p {
+  margin: 0;
+}

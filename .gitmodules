@@ -1,3 +1,0 @@
-[submodule "codex"]
-	path = third_party/codex
-	url = https://github.com/openai/codex.git

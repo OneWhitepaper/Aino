@@ -144,7 +144,7 @@ foreach ($asset in @(@('Square44x44Logo.png',44,44), @('Square150x150Logo.png',1
       const metadata = { ...JSON.parse(fs.readFileSync(${JSON.stringify(path.join(desktop, 'package.json'))}, 'utf8')), ...config.extraMetadata };
       const executable = new AppInfo({ config, metadata }, null, config.win).productFilename + '.exe';
       const payload = stageDesktopLaunchers(${JSON.stringify(manifestDir)});
-      if (typeof config.beforeBuild === "function") await config.beforeBuild();
+      if (typeof config.beforeBuild === "function") await config.beforeBuild({ platform: { nodeName: 'win32' }, arch: 1 });
       else await beforeBuild();
       console.log(JSON.stringify({identity, config, payload, executable, app: appIdentity(${JSON.stringify(desktop)})}));
     `, path.join(root, 'native-probe.mjs')]))

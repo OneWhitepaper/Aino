@@ -509,8 +509,6 @@ def build_policy(params, config, *, private_secrets=None, profile_terminal=True,
     # Values stay out of the request: ``launch_request`` is echoed to every viewer of the session.
     request = {k: v for k, v in params.items() if k not in {'request_id', 'api_key', 'client_env'}}
     request.setdefault('source', 'cli')
-    if execution_mode == 'code' and params.get('cwd_explicit') is not True:
-        request['row_cwd'] = ''
     from gateway.session_local_mcp import private_editor_request
     private_editor_request(request, private_secrets)
     _extract_config_secrets(config, private_secrets)
@@ -525,6 +523,8 @@ def build_policy(params, config, *, private_secrets=None, profile_terminal=True,
 
 def _create_execution_mode(params):
     mode = params.get('execution_mode', 'work')
+    from agent.code_retirement import require_work_execution
+    require_work_execution(execution_mode=mode)
     if mode not in EXECUTION_MODES:
         _refuse('execution_mode', 'must be work or code')
     return mode
@@ -534,15 +534,7 @@ def _creation_cwd(params, execution_mode, session_id):
     from agent.runtime_cwd import resolve_agent_cwd
     from hermes_constants import get_hermes_home
 
-    if execution_mode == 'code' and params.get('cwd_explicit') is not True:
-        if session_id is None:
-            _refuse('cwd', 'projectless Code requires an owning session')
-        # The canonical session id is stable across retries and owner restarts.
-        # Never borrow the gateway's cwd or another profile's configured project.
-        workspace = get_hermes_home() / 'code' / 'workspaces' / session_id
-        workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
-        return str(workspace)
-    cwd = params.get('cwd') if execution_mode == 'code' else params.get('cwd', str(resolve_agent_cwd()))
+    cwd = params.get('cwd', str(resolve_agent_cwd()))
     if not isinstance(cwd, str) or not Path(cwd).is_absolute() or not Path(cwd).is_dir():
         _refuse('cwd', 'must be an absolute path to an existing directory')
     if params.get('cwd_explicit') is False and 'cwd' in params:

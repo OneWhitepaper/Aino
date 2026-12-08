@@ -22,15 +22,8 @@ def validate_work_code_handoff(params):
     Keep the reviewed context in the frozen creation request so exact retries compare it too."""
     if 'handoff' not in params:
         return params
-    from pydantic import ValidationError
-    from tui_gateway.contracts.canonical import WorkCodeHandoff
-    try:
-        handoff = WorkCodeHandoff.model_validate(params['handoff']).model_dump()
-    except ValidationError as exc:
-        raise RuntimeStoreError('invalid_params', field='handoff') from exc
-    if params.get('source') != 'gui' or params.get('execution_mode') not in {'work', 'code'}:
-        raise RuntimeStoreError('invalid_params', field='execution_mode')
-    return {**params, 'handoff': handoff}
+    from agent.code_retirement import code_mode_retired
+    raise code_mode_retired()
 
 
 def authorize_work_code_handoff(authority, actor, params):

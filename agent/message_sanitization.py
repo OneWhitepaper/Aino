@@ -560,10 +560,7 @@ def _tc_set(tc: Any, key: str, value: Any) -> None:
 # hash synthesis when a provider omits call_id (fa3ab2ffd0 → e45f2b39e2). *
 # run_agent.AIAgent._get_tool_call_id_static — `call_id or id` coalescing for dicts and SDK objects. *
 # run_agent.AIAgent._uniquify_tool_call_ids — duplicate-id repair with deterministic `_d<n>` suffixes
-# (#58327 loss class). NOT consolidated (different scheme on purpose):
-# agent/transports/codex_event_projector._deterministic_call_id maps codex app-server ITEM ids
-# (`codex_<type>_<item_id>`), not chat tool-call content; merging the two would change ids and invalidate
-# prompt caches. HARD INVARIANT: everything here must stay deterministic (never uuid4) and byte-identical
+# (#58327 loss class). HARD INVARIANT: everything here stays deterministic (never uuid4) and byte-identical
 # for existing inputs — these ids feed prompt-cache prefixes.
 def deterministic_call_id(fn_name: str, arguments: str, index: int = 0) -> str:
     """Deterministic call_id fallback when the API omits one (random ids would break caching)."""

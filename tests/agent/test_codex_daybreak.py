@@ -206,8 +206,6 @@ def test_model_menu_capability_marks_only_listed_subscription_models(catalog, mo
         return {m: c.get("daybreak", False) for row in rows for m, c in row["capabilities"].items()}
 
     assert caps() == {"gpt-6-sol": True, "gpt-6.1-sol": False, "gpt-6-luna": False, "openai/gpt-6-sol": False}
-    # The opt-in codex app-server runtime never sends the Responses field, so it never offers the switch.
-    assert not any(caps({"model": {"openai_runtime": "codex_app_server"}}).values())
 
 
 def test_a_refreshed_catalog_publishes_programs_with_its_timestamp(catalog):

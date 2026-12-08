@@ -6728,6 +6728,24 @@ export const zhOverrides = {
   },
 
   platformWallet: {
+    personalAvailable: '个人钱包余额',
+    fundingSource: '当前扣费顺序',
+    fundingUnknown: '暂时无法确认扣费来源，个人余额不一定可用于本次请求。',
+    personalNotSelected: '个人钱包余额不会用于当前请求。',
+    team: '所选团队',
+    teamBalance: '团队钱包余额',
+    memberRemaining: '你的团队剩余额度',
+    reservationNotice: '已扣除已消费和已预留金额，每次请求仍需通过额度授权。',
+    teamInactive: '团队成员资格当前未生效。',
+    teamUnavailable: '当前未选择可用团队，不会自动改用个人余额。',
+    fundingModes: {
+      personal_first: '优先个人余额',
+      personal_only: '仅个人余额',
+      team_first: '优先团队额度',
+      team_only: '仅团队额度',
+      subscription_first: '优先订阅额度',
+      subscription_only: '仅订阅额度'
+    },
     title: 'Aino 钱包',
     available: '可用余额',
     frozen: '冻结金额',

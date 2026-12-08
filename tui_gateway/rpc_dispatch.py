@@ -30,6 +30,9 @@ def _handle_admitted_request(req: dict) -> dict | None:
             return _err(rid, 4000, problem)
     from hermes_cli.config_backend import ConfigBackendUnavailable
 
+    from tui_gateway.code_retirement import legacy_refusal
+    if refusal := legacy_refusal(rid, method, params):
+        return refusal
     token = _current_rpc_method.set(method)
     try:
         response = fn(rid, params)

@@ -858,7 +858,7 @@ def test_bare_custom_uses_loopback_model_base_url_when_provider_not_custom(monke
     assert resolved["api_key"] == "no-key-required"
 
 
-def test_codex_app_server_opt_in_routes_only_named_custom_providers(monkeypatch):
+def test_retired_runtime_does_not_change_named_custom_provider_wire_protocol(monkeypatch):
     """#75186: ``model.openai_runtime: codex_app_server`` reaches a configured ``providers.<name>``
     entry (codex selects it by id from its own config); anonymous ``custom`` has no stable id and
     stays on chat_completions, as does the named entry without the opt-in."""
@@ -870,15 +870,9 @@ def test_codex_app_server_opt_in_routes_only_named_custom_providers(monkeypatch)
     }
     monkeypatch.setattr(rp, "load_config", lambda: config)
 
-    resolved = rp.resolve_runtime_provider(requested="custom:my-gateway")
-    assert (resolved["provider"], resolved["requested_provider"], resolved["api_mode"]) == (
-        "custom", "custom:my-gateway", "codex_app_server")
-    assert resolved["api_key"] == "test-key"  # Hermes' own aux/fallback client keeps the credential
-
-    anonymous = rp.resolve_runtime_provider(requested="custom", explicit_base_url="https://gateway.example.com/v1",
-                                            explicit_api_key="k")
-    assert anonymous["api_mode"] == "chat_completions"
-
+    from persistence.core.errors import AuthorityRefusal
+    with pytest.raises(AuthorityRefusal, match="code_mode_retired"):
+        rp.resolve_runtime_provider(requested="custom:my-gateway")
     config["model"].pop("openai_runtime")
     assert rp.resolve_runtime_provider(requested="custom:my-gateway")["api_mode"] == "chat_completions"
 

@@ -357,6 +357,24 @@ const zhHantBaseOverrides = {
   },
 
   platformWallet: {
+    personalAvailable: '個人錢包餘額',
+    fundingSource: '目前扣款順序',
+    fundingUnknown: '暫時無法確認扣款來源，個人餘額不一定可用於本次請求。',
+    personalNotSelected: '個人錢包餘額不會用於目前請求。',
+    team: '所選團隊',
+    teamBalance: '團隊錢包餘額',
+    memberRemaining: '你的團隊剩餘額度',
+    reservationNotice: '已扣除已消費和已預留金額，每次請求仍需通過額度授權。',
+    teamInactive: '團隊成員資格目前未生效。',
+    teamUnavailable: '目前未選擇可用團隊，不會自動改用個人餘額。',
+    fundingModes: {
+      personal_first: '優先個人餘額',
+      personal_only: '僅個人餘額',
+      team_first: '優先團隊額度',
+      team_only: '僅團隊額度',
+      subscription_first: '優先訂閱額度',
+      subscription_only: '僅訂閱額度'
+    },
     title: 'Aino 錢包',
     available: '可用餘額',
     frozen: '凍結金額',
