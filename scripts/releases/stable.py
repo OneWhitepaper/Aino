@@ -22,7 +22,7 @@ from scripts.releases.draft_warning import strip_draft_warning
 from scripts.releases.versioning import tag_record
 SHA = re.compile(r"[a-f0-9]{40}")
 DIGEST = re.compile(r"[a-f0-9]{64}")
-from scripts.releases.desktop_targets import MANIFEST_TARGETS
+from scripts.releases.desktop_targets import MANIFEST_TARGETS, manifest_target
 
 DESKTOP_TARGETS = tuple(f"{platform}/{arch}" for platform, arch in MANIFEST_TARGETS)
 ALL_TARGETS = tuple(lane_set.TARGET_LANE)
@@ -241,13 +241,19 @@ def smokes_skipped(manifest: dict) -> bool:
 
 
 def require_smokes_match_claim(manifest: dict, lanes: Iterable[str]) -> None:
+    if "windows-nsis-x64" in lanes:
+        from scripts.releases.nsis import validate_candidate
+
+        validate_candidate(manifest, manifest.get("tag"), manifest.get("commit"),
+                           None, archive=manifest.get("archive"))
+        return
     if smokes_skipped(manifest) == lane_set.runs_smokes(lanes):
         raise ValueError("Candidate smoke results differ from the claim's test policy")
 
 
 def require_targets_match_claim(manifest: dict, lanes: Iterable[str]) -> None:
     """The manifest carries exactly the targets the claim's build lanes produce."""
-    present = {f"{row.get('platform')}/{row.get('arch')}" for row in manifest.get("packages", [])}
+    present = {manifest_target(row) for row in manifest.get("packages", [])}
     wanted = lane_set.targets(lanes)
     if present != wanted:
         raise ValueError(f"Candidate manifest targets {sorted(present)} differ from the claim's {sorted(wanted)}")
@@ -267,6 +273,7 @@ RECEIPT_TARGETS = {
     "darwin-arm64": ("macos/arm64",),
     "darwin-x64": ("macos/x64",),
     "win32-bundle": ("windows/x64", "windows/arm64"),
+    "win32-nsis-x64": ("windows/nsis/x64",),
 }
 
 # The staged handoffs each receipt is assembled from. The Windows bundle
@@ -279,6 +286,7 @@ RECEIPT_HANDOFFS = {
     "darwin-arm64": ("darwin-arm64",),
     "darwin-x64": ("darwin-x64",),
     "win32-bundle": ("win32-x64", "win32-arm64", "windows-universal"),
+    "win32-nsis-x64": ("win32-nsis-x64",),
 }
 RECEIPT_INCLUDES = ("metadata-*.json",)
 
@@ -366,6 +374,10 @@ def validate_candidates(manifest: dict, tag: str, commit: str, public_base: str,
     receipt without `smoke_results` is accepted while the final manifest
     never is.
     """
+    from scripts.releases.nsis import is_nsis, validate_candidate
+
+    if is_nsis(manifest):
+        return validate_candidate(manifest, tag, commit, public_base, release_epoch, archive=archive)
     rows = _validated_rows(manifest, tag, commit, public_base, release_epoch, archive=archive)
     # A Store-only release has no package rows: the Store bundle is a file, never an update target.
     if not rows and not manifest.get("files"):
@@ -383,7 +395,11 @@ def validate_receipt(manifest: dict, receipt: str, tag: str, commit: str, public
     targets = RECEIPT_TARGETS.get(receipt)
     if targets is None:
         raise ValueError(f"Unknown receipt: {receipt}")
-    rows = _validated_rows(manifest, tag, commit, public_base, release_epoch, archive=archive)
+    from scripts.releases.nsis import is_nsis
+
+    rows = (validate_candidates(manifest, tag, commit, public_base, release_epoch, archive=archive)
+            if is_nsis(manifest) else
+            _validated_rows(manifest, tag, commit, public_base, release_epoch, archive=archive))
     if set(rows) != set(targets):
         raise ValueError(
             f"Receipt {receipt} requires exactly {', '.join(targets)} and nothing else")
@@ -458,6 +474,12 @@ def _receipt_manifest(root: Path, receipt: str, tag: str, commit: str, archive: 
     from scripts.releases.handoff import fetch, receipt_name
     from scripts.releases.r2 import staging_key_for
 
+    if receipt == "win32-nsis-x64":
+        from scripts.releases.nsis import assemble_candidate
+
+        fetch(tag=archive, commit=commit, names=[receipt], root=root,
+              includes=["metadata-windows-nsis-x64.json", "nsis-acceptance.json"])
+        return assemble_candidate(root, tag, commit, public_base, release_epoch, archive)
     names = RECEIPT_HANDOFFS.get(receipt)
     if names is None:
         raise ValueError(f"Unknown receipt: {receipt}")
@@ -471,10 +493,9 @@ def _receipt_manifest(root: Path, receipt: str, tag: str, commit: str, archive: 
             for file in sorted(root.glob("metadata-*.json"))]
     universal = None
     if receipt == "win32-bundle":
-        bundles = [name for name in digests if name.endswith(".msixbundle") and not name.startswith("Store-")]
-        if len(bundles) != 1:
-            raise ValueError(f"Expected one universal bundle, found {len(bundles)}")
-        universal = bundles[0]
+        from scripts.bundles.release_artifacts import select_windows_bundles
+
+        universal, _ = select_windows_bundles(digests)
     packages = []
     for row in rows:
         filename = universal if row["platform"] == "windows" else row.get("filename")
@@ -510,6 +531,8 @@ def stage_receipt(env: dict, receipt: str) -> None:
         root = Path(directory)
         manifest = _receipt_manifest(root, receipt, tag, commit, archive, base, claim["claim_epoch"])
         validate_receipt(manifest, receipt, tag, commit, base, claim["claim_epoch"], archive=archive)
+        if receipt == "win32-nsis-x64" and manifest["claimObject"] != claim["claim_object"]:
+            raise ValueError("NSIS receipt claim object differs from admission")
         file = root / f"{receipt}-receipt.json"
         file.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         put(tag=archive, key=file.name, file=str(file), immutable=True)
@@ -1053,12 +1076,13 @@ SMOKE_CALLS = {
     "smoke-win32-x64": "candidates-win32-bundle",
 }
 CANDIDATE_HANDOFFS = ("win32-x64", "win32-arm64", "darwin-x64", "darwin-arm64",
-                      "termux", "windows-universal")
-CANDIDATE_INCLUDES = ("metadata-*.json",)
+                      "termux", "windows-universal", "win32-nsis-x64")
+CANDIDATE_INCLUDES = ("metadata-*.json", "nsis-acceptance.json")
 
 
 def candidate_manifest(env: dict) -> None:
     """Merge the staged handoffs into the accepted candidate manifest."""
+    from scripts.bundles.msix_autoupdate import VERDICT_NAME
     from scripts.bundles.release_artifacts import assemble
     from scripts.releases.handoff import fetch
 
@@ -1090,10 +1114,12 @@ def candidate_manifest(env: dict) -> None:
         root = Path(directory)
         # A Store-only claim stages no metadata: its receipts alone bind the bytes.
         fetch(tag=archive, commit=commit, names=list(handoffs), root=root,
-              includes=list(CANDIDATE_INCLUDES), require_files=False)
+              # The bundle job's uap13:AutoUpdate verdict stands in for the per-arch bundles it inspected.
+              includes=[*CANDIDATE_INCLUDES, VERDICT_NAME], require_files=False)
         out = root / "release-candidates.json"
         assemble(root, tag, commit, base, out, smoke_results=smoke,
-                 release_epoch=claim["claim_epoch"], archive=archive, lanes=lanes)
+                 release_epoch=claim["claim_epoch"], archive=archive, lanes=lanes,
+                 claim_object=claim["claim_object"])
         digest = hashlib.sha256(out.read_bytes()).hexdigest()
     emit({"manifest-url": f"{base}/releases/tag/{archive}/release-candidates.json",
           "manifest-sha256": digest}, env)
@@ -1101,6 +1127,9 @@ def candidate_manifest(env: dict) -> None:
 
 def _final_metadata(tag: str, commit: str, claim: dict, candidate_manifest_sha256: str | None,
                     docker_manifest_digest: str | None, release_id: int) -> dict:
+    from scripts.releases.nsis import require_dedicated
+
+    require_dedicated(claim["lanes"])
     if not lane_set.has_bundles(claim["lanes"]):
         if candidate_manifest_sha256 is not None:
             raise ValueError("A claim that builds no bundle cannot bind a candidate manifest")
@@ -1243,7 +1272,9 @@ def publish_attempt(record: dict, *, repository: str, run=output, read_archive) 
     advance that follows in the same pass checks the receipt it just wrote.
     """
     from scripts.releases import docker
+    from scripts.releases.nsis import require_dedicated
 
+    require_dedicated(record["lanes"])
     claim = {"claim_tag": record["claim_tag"], "claim_object": record["claim_object"],
              "autopublish": record["autopublish"], "lanes": record["lanes"],
              "claim_epoch": record["claim_epoch"]}

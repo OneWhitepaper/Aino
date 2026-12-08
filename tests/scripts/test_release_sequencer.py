@@ -11,6 +11,8 @@ import subprocess
 import pytest
 from datetime import UTC
 
+from tests.scripts.test_release_r2 import r2_server
+
 
 def _claims(*rows):
     return [dict(version=version, state=state, autopublish=autopublish)
@@ -511,6 +513,66 @@ def _sequencer_fixture(*versions, manifest_digest, docker_digest="sha256:" + "b"
         raise AssertionError(argv)
 
     return tags, releases, run
+
+
+@pytest.mark.parametrize('dedicated_state', ['running', 'green', 'published'])
+@pytest.mark.parametrize('repair', [False, True])
+def test_shared_reconcile_advances_ordinary_release_without_mutating_nsis(monkeypatch, dedicated_state, repair):
+    from copy import deepcopy
+
+    from scripts.releases import channel_releases, docker, sequencer
+
+    archive = b'{"files":[]}'
+    digest = hashlib.sha256(archive).hexdigest()
+    tags, releases, fixture_run = _sequencer_fixture(
+        '0.21.5', '0.21.6', '0.21.7', manifest_digest=digest,
+        drafts_on_claim_tag=repair, lanes=['docker', 'macos-arm64', 'windows'])
+    # This older fixture reuses index+2 for final objects; avoid its third-claim collision.
+    _object, commit, claim = tags['rc.1-v0.21.7']
+    tags['rc.1-v0.21.7'] = ('9' * 40, commit, claim)
+    tags['v0.21.7'][2]['claimTagObject'] = '9' * 40
+    for version in ('0.21.5', '0.21.7'):
+        tags[f'rc.1-v{version}'][2]['lanes'] = ['windows-nsis-x64']
+        tags[f'v{version}'][2]['dockerManifestDigest'] = None
+    if dedicated_state == 'running':
+        del tags['v0.21.5']
+        releases[0]['tag_name'] = 'rc.1-v0.21.5'
+    if dedicated_state == 'published':
+        releases[0].update(tag_name='v0.21.5', draft=False, published_at='2026-12-05T00:00:00Z')
+    releases[2].update(tag_name='v0.21.7', draft=False, published_at='2026-12-05T00:00:00Z')
+    untouched_tags = deepcopy({name: row for name, row in tags.items() if '0.21.6' not in name})
+    untouched_releases = deepcopy([releases[0], releases[2]])
+    head, alias, events = ['0.21.4'], [None], []
+
+    def run(argv):
+        if argv[:4] == ['gh', 'api', '--paginate', '--slurp'] and '/actions/workflows/' in argv[-1]:
+            return json.dumps([{'workflow_runs': [{
+                'id': 555, 'run_attempt': 1, 'status': 'completed', 'conclusion': 'failure',
+                'head_branch': 'rc.1-v0.21.5', 'head_sha': 'a' * 40,
+            }]}])
+        return fixture_run(argv)
+
+    def advance(_env, record, _root):
+        events.append(('desktop', record['version']))
+        head[0] = record['version']
+
+    def promote(claim_tag, manifest_digest, tag):
+        events.append(('docker', tag))
+        alias[0] = manifest_digest
+
+    monkeypatch.setattr(channel_releases, 'stable_head_version', lambda _env: head[0])
+    monkeypatch.setattr(channel_releases, 'advance_stable', advance)
+    monkeypatch.setattr(docker, 'stable_alias_digest', lambda: alias[0])
+    monkeypatch.setattr(docker, 'promote_stable', promote)
+    steps = sequencer.reconcile(
+        {'GITHUB_REPOSITORY': 'example/project', 'REQUESTED_VERSION': '0.21.6'},
+        run=run, read_archive=lambda _key: archive)
+    expected = [{'advance': '0.21.6'}] if repair else [{'flip': '0.21.6'}, {'advance': '0.21.6'}]
+    assert steps == expected
+    assert head == ['0.21.6'] and events == [('desktop', '0.21.6'), ('docker', 'v0.21.6')]
+    assert releases[1]['draft'] is False and releases[1]['tag_name'] == 'v0.21.6'
+    assert {name: row for name, row in tags.items() if '0.21.6' not in name} == untouched_tags
+    assert [releases[0], releases[2]] == untouched_releases
 
 
 def test_reconcile_discovers_custody_flips_then_advances_oldest_first():
@@ -1063,3 +1125,165 @@ def test_main_prints_only_the_steps_on_stdout_and_annotates_a_failure(monkeypatc
     assert captured.out == ""
     assert ("::error title=Stable sequencer failed::ValueError: "
             "Stable protected head did not reach the planned version") in captured.err
+
+
+def test_reconcile_keeps_aino_linux_feeds_unpublished_even_after_promotion(tmp_path, r2_server, monkeypatch):  # health: allow F811 -- pytest injects the imported r2_server fixture by parameter name
+    from scripts.releases import channel_releases, docker, lanes as lane_set, linux, sequencer, store
+    from tests.scripts.test_release_linux import _stage_both_arches_via_handoff
+
+    version = "0.23.6"
+    tag = f"v{version}"
+    archive = f"rc.1-{tag}"
+    commit = "a" * 40
+    manifest_bytes = json.dumps({"tag": tag, "packages": []}).encode()
+    manifest_digest = hashlib.sha256(manifest_bytes).hexdigest()
+
+    _tags, _releases, run = _sequencer_fixture(
+        version,
+        manifest_digest=manifest_digest,
+        final_tags=False,
+        lanes=lane_set.select(with_=["linux"]),
+    )
+    # Stage Linux handoffs and cross-run smoke evidence under rc.1-v0.23.6 (for commit 'a'*40).
+    monkeypatch.setattr("tests.scripts.test_release_linux.COMMIT", commit)
+    _stage_both_arches_via_handoff(tmp_path, tag, archive=archive)
+    rec = linux.record_evidence_from_env({
+        "RELEASE_TAG": tag, "RELEASE_ARCHIVE_TAG": archive, "RELEASE_COMMIT": commit,
+        "LINUX_X64_STAGED": "true", "LINUX_X64_SMOKE_PASSED": "true",
+        "LINUX_ARM64_STAGED": "true", "LINUX_ARM64_SMOKE_PASSED": "true",
+    })
+    assert rec["recorded"] is True
+
+    head = ["0.23.5"]
+    monkeypatch.setattr(channel_releases, "advance_stable", lambda _env, record, _dir: head.__setitem__(0, record["version"]))
+    monkeypatch.setattr(channel_releases, "stable_head_version", lambda _env: head[0])
+    monkeypatch.setattr(docker, "promote_stable", lambda *_args: None)
+    monkeypatch.setattr(docker, "stable_alias_digest", lambda: "sha256:" + "b" * 64)
+    monkeypatch.setattr(docker, "stable_desktop_alias_behind", lambda _tag: False)
+    monkeypatch.setattr(store, "release_from_env", lambda *_args: "noop")
+
+    # 1. Held green rehearsal (no-op sequencer pass): ZERO stable Linux feed writes.
+    r2_server.requests.clear()
+    env = {"GITHUB_REPOSITORY": "example/project"}
+    assert sequencer.reconcile(env, run=run, read_head=lambda: head[0], read_archive=lambda _k: manifest_bytes) == []
+    assert "releases/linux/stable/stable-linux.yml" not in r2_server.store
+    assert r2_server.requests == []
+
+    # Signed native channels can advance, but a green diagnostic Linux lane cannot publish updater feeds.
+    env_promote = {"GITHUB_REPOSITORY": "example/project", "REQUESTED_VERSION": version}
+    steps = sequencer.reconcile(env_promote, run=run, read_head=lambda: head[0], read_archive=lambda _k: manifest_bytes)
+    assert steps == [{"flip": version}, {"advance": version}]
+    assert "releases/linux/stable/stable-linux.yml" not in r2_server.store
+    assert "releases/linux/stable/stable-linux-arm64.yml" not in r2_server.store
+    assert not any(method == "PUT" and "releases/linux/" in key for method, key, _ in r2_server.requests)
+
+
+def _linux_record(archive="rc.1-v0.23.6"):
+    return {"state": "published", "lanes": frozenset({"linux"}), "version": "0.23.6",
+            "tag": "v0.23.6", "claim_tag": archive, "commit": "a" * 40}
+
+
+def test_reconcile_linux_warns_when_a_truncated_r2_read_outlasts_the_retries(r2_server, monkeypatch, capsys):  # health: allow F811 -- pytest injects the imported r2_server fixture by parameter name
+    from scripts.releases import linux, r2, sequencer
+    from tests.scripts.test_release_r2 import _R2StubHandler
+
+    record = _linux_record()
+    key = linux.evidence_key(record["claim_tag"])
+    r2_server.store[key] = (b'{"schema":1}\n', '"receipt"')
+    send = _R2StubHandler._send
+
+    def truncated(handler, status, body, headers=None):
+        if handler._key() != key:
+            return send(handler, status, body, headers)
+        handler.send_response(status)
+        handler.send_header("Content-Length", str(len(body) + 64))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    monkeypatch.setattr(_R2StubHandler, "_send", truncated)
+    monkeypatch.setattr(r2.time, "sleep", lambda _: None)
+
+    sequencer._reconcile_linux([record])
+
+    assert [path for method, path, _ in r2_server.requests if method == "GET"] == [f"/hermes-releases/{key}"] * 3
+    assert "::warning title=Linux AppImage feeds::" in capsys.readouterr().err
+
+
+def test_reconcile_linux_warns_when_the_smoke_receipt_is_missing(r2_server, capsys):  # health: allow F811 -- pytest injects the imported r2_server fixture by parameter name
+    from scripts.releases import linux, sequencer
+
+    record = _linux_record()
+    sequencer._reconcile_linux([record])
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert (f"::warning title=Linux AppImage feeds::missing staged Linux smoke evidence receipt at "
+            f"{linux.evidence_key(record['claim_tag'])}") in captured.err
+    assert [method for method, _path, _ in r2_server.requests] == ["GET"]
+
+
+def test_reconcile_linux_warns_when_the_live_feed_is_not_yaml(tmp_path, r2_server, capsys):  # health: allow F811 -- pytest injects the imported r2_server fixture by parameter name
+    from scripts.releases import linux, sequencer
+    from tests.scripts.test_release_linux import COMMIT, _stage_both_arches_via_handoff
+
+    record = {**_linux_record(), "commit": COMMIT}
+    _stage_both_arches_via_handoff(tmp_path, record["tag"], archive=record["claim_tag"])
+    evidence = {arch: linux.ArchEvidence(arch=arch, claim_tag=record["claim_tag"], commit=COMMIT,
+                                         staged=True, smoke_passed=True) for arch in linux.ARCHES}
+    assert linux.record_evidence(tag=record["tag"], commit=COMMIT, arch_evidence=evidence,
+                                 archive=record["claim_tag"])["recorded"] is True
+    live = linux.linux_feed_spec("stable", "x64")["key"]
+    r2_server.store[live] = (b"version: [0.23.5\n", '"live"')
+    r2_server.requests.clear()
+    capsys.readouterr()
+
+    sequencer._reconcile_linux([record])
+
+    assert "::warning title=Linux AppImage feeds::" in capsys.readouterr().err
+    assert r2_server.store[live] == (b"version: [0.23.5\n", '"live"')
+    assert [path for method, path, _ in r2_server.requests if method == "PUT"] == []
+
+
+def test_reconcilers_bound_r2_time_and_warn_on_stalled_endpoint(monkeypatch, capsys):
+    import time
+    from scripts.releases import channel_releases, r2, sequencer
+    from tests.scripts.test_release_r2 import _stalling_tcp_server
+
+    port, _accepted, close = _stalling_tcp_server()
+    monkeypatch.setenv("CLOUDFLARE_R2_ACCOUNT_ID", "loopback")
+    monkeypatch.setenv("CLOUDFLARE_R2_ACCESS_KEY_ID", "test-inert")
+    monkeypatch.setenv("CLOUDFLARE_R2_SECRET_ACCESS_KEY", "test-inert")
+    monkeypatch.setenv("CLOUDFLARE_R2_BUCKET", "hermes-releases")
+    monkeypatch.setattr(r2, "s3_endpoint", lambda _acct: f"http://127.0.0.1:{port}")
+    monkeypatch.setattr(sequencer, "RECONCILE_R2_BUDGET_SECONDS", 0.25)
+    monkeypatch.setattr(sequencer, "RECONCILE_R2_REQUEST_TIMEOUT", 0.08)
+
+    try:
+        # 1. Stalled Linux receipt GET warns cleanly inside the budget instead of stalling 600s x 3.
+        start = time.monotonic()
+        sequencer._reconcile_linux([_linux_record()])
+        assert time.monotonic() - start < 5.0
+        err = capsys.readouterr().err
+        assert "::warning title=Linux AppImage feeds::TimeoutError:" in err
+
+        # 2. Stalled Store archive manifest GET warns cleanly inside the same budget.
+        store_record = {
+            **_linux_record(),
+            "lanes": frozenset({"windows-store"}),
+            "candidate_manifest_sha256": "0" * 64,
+        }
+        start = time.monotonic()
+        sequencer._reconcile_store({}, [store_record], channel_releases.read_archive_bytes)
+        assert time.monotonic() - start < 5.0
+        err = capsys.readouterr().err
+        assert "::warning title=Microsoft Store::" in err
+
+        # 3. Non-timeout R2RequestError during Store archive read also warns instead of crashing.
+        def _fail_r2(key: str) -> bytes:
+            raise r2.R2RequestError("GET", f"/{key}", 502, "bad gateway")
+
+        sequencer._reconcile_store({}, [store_record], _fail_r2)
+        err = capsys.readouterr().err
+        assert "::warning title=Microsoft Store::R2 GET /" in err and "-> 502: bad gateway." in err
+    finally:
+        close()

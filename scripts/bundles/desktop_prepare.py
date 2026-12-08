@@ -100,18 +100,20 @@ class BuildRequest:
     channel_request: dict | None = None
     release_epoch: int | None = None
     windows_zip: bool = False
+    windows_nsis: bool = False
 
     @classmethod
     def create(cls, source: Path, *, tag: str | None, commit: str | None, variant: str,
                work: Path, cache: Path, bundle_env: dict[str, str | None],
                channel_request: dict | None = None, release_commit: str | None = None,
-               windows_zip: bool = False) -> BuildRequest:
+               windows_zip: bool = False, windows_nsis: bool = False) -> BuildRequest:
         from pm.store import current_target
         from scripts.bundles.desktop import release_version
         from scripts.releases.bundle_env import validate
         from scripts.releases.commit_build import require_commit, version_at
         from scripts.termux.deb_version import channel_for_tag
 
+        validate_nsis_selection(windows_nsis, current_target(), variant, windows_zip, channel_request)
         if channel_request is not None:
             channel_request = validate_channel_request(channel_request)
             if variant != "bundled":
@@ -183,7 +185,7 @@ class BuildRequest:
                 raise ValueError("channel sourceVersion differs from checkout project version")
             version = channel_request["version"]
         request = cls(source, work, cache, commit, tag, version, variant, current_target(), bundle_env,
-                      channel_request, release_epoch, windows_zip)
+                      channel_request, release_epoch, windows_zip, windows_nsis)
         request.validate_channel()
         return request
 
@@ -191,6 +193,8 @@ class BuildRequest:
         data = {**asdict(self), "source": str(self.source), "work": str(self.work), "cache": str(self.cache)}
         if not self.windows_zip:
             data.pop("windows_zip")  # Preserve fingerprints of existing prepared builds.
+        if not self.windows_nsis:
+            data.pop("windows_nsis")
         return data
 
     @classmethod
@@ -200,6 +204,7 @@ class BuildRequest:
         return request
 
     def validate_channel(self) -> None:
+        validate_nsis_selection(self.windows_nsis, self.target, self.variant, self.windows_zip, self.channel_request)
         if self.windows_zip and (not self.target.startswith("win32-") or self.variant != "bundled"
                                  or self.channel_request is not None):
             raise ValueError("Windows ZIP requires a bundled Windows build, without a native update channel")
@@ -215,6 +220,12 @@ class BuildRequest:
 
     def workspaces(self) -> list[str]:
         return ["apps/desktop"] + ([] if self.variant == "light" else ["ui-tui", "web"])
+
+
+def validate_nsis_selection(selected: bool, target: str, variant: str, windows_zip: bool,
+                            channel_request: dict | None) -> None:
+    if selected and (target != "win32-x64" or variant != "bundled" or windows_zip or channel_request is not None):
+        raise ValueError("Windows NSIS requires bundled win32-x64 without ZIP, Store or channel packaging")
 
 
 @dataclass(frozen=True)
@@ -376,7 +387,7 @@ def prepare_in_worker(request: BuildRequest) -> Path:
         dmg_args = ["--dmgbuild", str(dmg)]
     run([str(node), "apps/desktop/scripts/prepare-packaging-tools.mjs", "--source", str(request.source),
          "--out", str(packager), "--cache", str(request.cache / "packager"), "--target", request.target,
-         *(["--format", "zip"] if request.windows_zip else []), *dmg_args],
+         *(["--format", "nsis"] if request.windows_nsis else ["--format", "zip"] if request.windows_zip else []), *dmg_args],
         cwd=request.source, env=env)
     run([str(node), "apps/desktop/scripts/probe-prepared-native.mjs", "--source", str(request.source),
          "--native-deps", str(native), "--packaging", str(packager / "prepared.json"),

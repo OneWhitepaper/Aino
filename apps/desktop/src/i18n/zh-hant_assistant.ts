@@ -85,6 +85,14 @@ export const zhHantAssistant = {
           title: '本次請求結果未確認',
           body: '未收到完整回覆，聊天記錄和已收到的內容均已保留。請求可能已經執行，Aino 未自動重傳。請先檢查已執行操作的結果，再決定是否重新傳送。'
         },
+        managed_image_service_error: {
+          title: '圖片生成服務回傳錯誤',
+          body: '圖片生成服務回傳了錯誤，沒有交付圖片。聊天記錄已保留，Aino 沒有自動重傳。如不確定是否扣費，請先查看帳戶用量，再決定是否重試。'
+        },
+        managed_image_delivery_error: {
+          title: '無法將圖片儲存到本機',
+          body: '圖片生成服務已回傳圖片資料，但 Aino 無法儲存。請檢查磁碟空間和儲存權限。Aino 沒有自動重新生成圖片。'
+        },
         managed_billing_unavailable: {
           title: '方案狀態無法使用',
           body: '請到「我的帳戶」查看訂閱和到期情況。恢復後重新傳送，或選擇其他可用模型。'
@@ -238,7 +246,7 @@ export const zhHantAssistant = {
         },
         usage_window: {
           title: '包含用量已用完',
-          body: '你的方案包含的用量已用完，將在重設後恢復。在 /topup 中新增額度即可繼續。'
+          body: '你的方案包含的用量已用完，將在重設後恢復。在 /billing topup 中新增額度即可繼續。'
         },
         workspace_unavailable: {
           title: '此聊天的資料夾已不存在',
@@ -438,6 +446,7 @@ export const zhHantAssistant = {
       statusDone: '完成',
       resultUnavailable: '結果無法使用',
       resultInterrupted: '已中斷',
+      imageResultMissing: '未取得圖片',
       memoryWriteNoted: '已記下記憶寫入',
       actions: {
         read: '已讀取',

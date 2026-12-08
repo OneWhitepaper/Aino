@@ -7,7 +7,8 @@ import re
 from typing import Any, Optional
 
 from agent.context_compressor import _LEAN_RECOVERY_HEADING, _LEAN_USER_MESSAGES_HEADING, ContextCompressor
-from session_rules.turns import flatten_message_text, is_compaction_summary_message
+from session_rules.turns import (flatten_message_text, is_compaction_summary_message,
+                                 project_compaction_message_for_display)
 
 
 # Lean-mode sections written for the model, not for a reader: the compacted turns' user messages

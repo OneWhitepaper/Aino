@@ -26,8 +26,8 @@ DELEGATION = {"type": "async_delegation", "delegation_id": "d1", "session_key": 
 @pytest.fixture
 def surface(monkeypatch):
     submits: list = []
-    monkeypatch.setattr("tools.async_delegation.claim_event_delivery", lambda evt, consumer: "claimed")
-    monkeypatch.setattr("tools.async_delegation.complete_event_delivery", lambda *a, **k: None)
+    monkeypatch.setattr("agent.subagents.background.claim_event_delivery", lambda evt, consumer: "claimed")
+    monkeypatch.setattr("agent.subagents.background.complete_event_delivery", lambda *a, **k: None)
     def submit(rid, sid, session, text, **kwargs):
         submits.append((text, kwargs))
         return True

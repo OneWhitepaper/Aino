@@ -490,8 +490,10 @@ Long-form reference: `website/docs/developer-guide/stable-releases.md`.
 pipeline for darwin-arm64/x64, win32-x64/arm64 (+ universal bundle and Store
 bundle), and Termux. Intel macOS remains opt-in. The
 linux-x64/arm64 groups build AppImages on tag builds only, as **diagnostic**
-jobs: they stage to the tag archive, write no feed, and gate nothing
-(`scripts.releases.job_groups.DIAGNOSTIC_JOBS`).
+jobs: they stage to the tag archive and gate nothing
+(`scripts.releases.job_groups.DIAGNOSTIC_JOBS`). On canaries, `stable-release.yml`'s
+`publish-linux-updater` writes the Linux canary feeds only when both arches staged and passed
+the diagnostic smoke and `publish-canary` succeeded; its failure blocks nothing.
 
 | Mode | How it starts | Key inputs | Publishes |
 |---|---|---|---|

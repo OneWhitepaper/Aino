@@ -27,6 +27,7 @@ import type { GatewayGroupOpenCopy, SkillDeepLinkCopy } from './types_deep_links
 import type { ExternalOpenFailedCopy } from './types_external_open'
 import type { FirstRunCopy } from './types_first_run'
 import type { GatewayHostTranslations } from './types_gateway_host'
+import type { InboxCopy } from './types_inbox'
 import type { MemoryLayersTranslations } from './types_memory_layers'
 import type { MessagingTranslations } from './types_messaging'
 import type { ModelMenuTranslations } from './types_model_menu'
@@ -82,6 +83,7 @@ export interface UpstreamTranslations extends NoticeTranslations {
   /** A profile a plugin runs in a sandbox: its planned start, restart and stop. */
   sandbox: SandboxCopy
   appTour: AppTourTranslations
+  inbox: InboxCopy
   firstRun: FirstRunCopy
   externalOpenFailed: ExternalOpenFailedCopy
   intro: {
@@ -1886,6 +1888,14 @@ export interface UpstreamTranslations extends NoticeTranslations {
       removeTerminalRunning: (provider: string) => string
       removedTitle: string
       removedMessage: (provider: string) => string
+      revokeFailedTitle: string
+      revokeFailedMessage: (provider: string) => string
+      revokeFailedMessageWithUrl: (provider: string, url: string) => string
+      manageConnections: string
+      signOutLocal: string
+      disconnectAccount: string
+      signOutConfirm: string
+      disconnectConfirm: string
       failedRemove: (provider: string) => string
       noProviderKeys: string
       searchKeys: string
@@ -3972,11 +3982,10 @@ export interface UpstreamTranslations extends NoticeTranslations {
     limitThenWaitLarge: string
     percentUsed: (percent: string) => string
     resetsIn: (duration: string) => string
-    /** Window plans: the gateway's per-model word (free / low / medium / top_tier). */
     usageLevels: { free: string; top_tier: string }
+    largeFootnote: string
     sectionRecommended: string
     sectionOther: string
-    largeFootnote: string
   }
 
   modelVisibility: {
@@ -4094,6 +4103,11 @@ export interface UpstreamTranslations extends NoticeTranslations {
       toggleApprovalMode: string
       toggleBackendVersion: string
       toggleCacheHitRate: string
+      promptCacheLive: string
+      promptCacheCold: string
+      promptCacheLiveTitle: (until: string) => string
+      promptCacheColdTitle: string
+      togglePromptCache: string
       toggleCommandCenter: string
       toggleContextUsage: string
       toggleRunningTimer: string
@@ -4866,6 +4880,7 @@ export interface UpstreamTranslations extends NoticeTranslations {
     gatewayDisconnected: string
     reconnect: string
     sudoSendFailed: string
+    sudoRequestClosed: string
     secretSendFailed: string
     sudoTitle: string
     sudoDesc: string

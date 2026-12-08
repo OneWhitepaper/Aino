@@ -15,7 +15,18 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { appIdentity, nativeManifestTemplate, storeManifestTemplate } from '../../../scripts/msix-shared.mjs'
+import {
+  appIdentity,
+  channelBuildRequest,
+  embedAutoUpdateManifest,
+  msixBundleName,
+  nativeManifestTemplate,
+  requireMsixPublisher,
+  sideloadAutoUpdateFeed,
+  storeManifestTemplate,
+  writeEmbeddedAppInstaller
+} from '../../../scripts/msix-shared.mjs'
+import { readPackagingInputs } from './prepared-packaging.mjs'
 
 
 const require = createRequire(import.meta.url)
@@ -27,12 +38,28 @@ const {
   artifactNamePascal
 } = require('../product-identity.cjs')
 
-export default async function beforeBuild() {
+/** @param {import('app-builder-lib').BeforeBuildContext} [context] */
+export default async function beforeBuild(context) {
+  if (process.env.HERMES_PREPARED_PACKAGING) {
+    const inputs = readPackagingInputs(process.env.HERMES_PREPARED_PACKAGING,
+      path.resolve(import.meta.dirname, '../../..'), process.env.HERMES_PREPARED_TARGET)
+    if (inputs.formats.includes('nsis')) {
+      if (context?.platform?.nodeName !== 'win32' || context.arch !== 'x64') {
+        throw new Error('Windows NSIS beforeBuild requires a win32-x64 builder context')
+      }
+      return false
+    }
+  }
+  const electronPlatform = context?.platform?.nodeName ?? process.platform
+  if (electronPlatform !== 'win32' || process.env._HERMES_WINDOWS_ZIP === '1') return false
+  const desktop = path.join(import.meta.dirname, '..')
   stageMsixAssets()
   writeMsixExtensions()
-  if (store) stageStoreManifest(path.join(import.meta.dirname, '..'), process.env.HERMES_PAYLOAD_TAG)
+  if (store) stageStoreManifest(desktop, process.env.HERMES_PAYLOAD_TAG)
   else if (process.env.HERMES_PAYLOAD_TAG) {
-    stageReleaseManifest(path.join(import.meta.dirname, '..'), process.env.HERMES_PAYLOAD_TAG)
+    stageReleaseManifest(desktop, process.env.HERMES_PAYLOAD_TAG)
+  } else {
+    fs.rmSync(path.join(desktop, 'build/Update.appinstaller'), { force: true })
   }
 
   return false
@@ -64,19 +91,45 @@ export function stageStoreManifest(desktop, tag) {
   const { version } = appIdentity(desktop, tag)
   const output = path.join(desktop, 'build/store-msix-manifest.xml')
   fs.mkdirSync(path.dirname(output), { recursive: true })
+  fs.rmSync(path.join(desktop, 'build/Update.appinstaller'), { force: true })
   fs.writeFileSync(output, storeManifestTemplate(template, version), 'utf8')
   return output
 }
 
-export function stageReleaseManifest(desktop, tag) {
+export function stageReleaseManifest(desktop, tag, env = process.env) {
   const generated = path.join(desktop, 'build/msix-manifest.xml')
-  const { identity, version } = appIdentity(desktop, tag)
+  const embeddedAi = path.join(desktop, 'build/Update.appinstaller')
+  const { identity, version, name } = appIdentity(desktop, tag)
   const source = identity.appNamePascal === identity.artifactNamePascal || !fs.existsSync(generated)
     ? path.join(desktop, 'assets/msix-manifest.xml')
     : generated
   const template = fs.readFileSync(source, 'utf8')
+  let xml = nativeManifestTemplate(template, version)
+  const feed = env._HERMES_WINDOWS_ZIP === '1' ? null : sideloadAutoUpdateFeed({
+    tag,
+    store: identity.store,
+    light: identity.light,
+    channelRequest: env._HERMES_CHANNEL_REQUEST_JSON ? channelBuildRequest(env) : null,
+    publicUrl: env.CLOUDFLARE_R2_PUBLIC_URL,
+    variant: env.HERMES_DESKTOP_VARIANT || ''
+  })
   fs.mkdirSync(path.dirname(generated), { recursive: true })
-  fs.writeFileSync(generated, nativeManifestTemplate(template, version), 'utf8')
+  if (feed) {
+    xml = embedAutoUpdateManifest(xml)
+    // The archive the bundle is staged under, as the workflow's handoff stage resolves it.
+    writeEmbeddedAppInstaller(embeddedAi, {
+      tag,
+      archive: env.HERMES_ARCHIVE_TAG || tag,
+      bundle: msixBundleName(name, version),
+      identity: identity.msixAppIdWithOrg,
+      publisher: requireMsixPublisher(env),
+      version,
+      publicBase: feed.publicBase
+    }, env)
+  } else {
+    fs.rmSync(embeddedAi, { force: true })
+  }
+  fs.writeFileSync(generated, xml, 'utf8')
   return generated
 }
 

@@ -7,7 +7,9 @@ from contextlib import contextmanager
 from session_rules.turns import (project_compaction_message_for_display, user_originated_turn_view,
                                  _content_text_for_contains, is_compaction_summary_message)
 from persistence.sqlite.conversation._store.compaction_display import not_a_later_tool_copy_sql
-from persistence.sqlite.conversation._store.messages import _decode_content, _encode_content, _decode_display_metadata, _row_to_message_dict
+from persistence.sqlite.conversation._store.messages import (
+    _decode_content, _decode_display_metadata, _encode_content, _row_to_message_dict,
+)
 from persistence.sqlite.conversation._store.messages_sql import DISPLAY_VISIBLE_SQL
 
 

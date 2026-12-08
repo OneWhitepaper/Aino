@@ -15,6 +15,7 @@ import { useLocation, useNavigate } from 'react-router'
 
 import { useAccountActions } from '@/app/account/account-context'
 import { AccountGate } from '@/app/account/account-gate'
+import { useFirstRunOnboarding } from '@/app/contrib/hooks/use-first-run-onboarding'
 import { useWorkspaceRoute } from '@/app/contrib/hooks/use-workspace-route'
 import { RoutePageSurface } from '@/app/overlays/overlay-view'
 import { SummaryPane } from '@/app/right-sidebar/summary'
@@ -22,7 +23,6 @@ import { formatRefValue } from '@/components/assistant-ui/directive-text'
 import { FindBar } from '@/components/find-bar'
 import { FreeTierSignInDialog } from '@/components/free-tier/sign-in-dialog'
 import { DesktopOnboardingOverlay } from '@/components/onboarding'
-import { firstRunIntro } from '@/components/onboarding/first-run/kickoff'
 import { OnboardingEnd } from '@/components/onboarding/onboarding-end'
 import { $newSessionTabAction, registerPaneCloser } from '@/components/pane-shell/tree/store'
 import { setWorkspaceScope } from '@/components/pane-shell/workspace-scope'
@@ -45,13 +45,7 @@ import { reconnectGateway } from '@/store/gateway-reconnect'
 import { $pinnedSessionIds, pinSession, restoreWorktree, unpinSession } from '@/store/layout'
 import { notifyError } from '@/store/notifications'
 import { markOnboardingDecided } from '@/store/onboarding-presence'
-import {
-  $onboardingChatOpener,
-  decideOnboarding,
-  type OnboardingRequest,
-  type OnboardingResume
-} from '@/store/onboarding-run'
-import { captureFirstRunOwner } from '@/store/onboarding-scope'
+import type { OnboardingRequest, OnboardingResume } from '@/store/onboarding-run'
 import { $previewTarget } from '@/store/preview'
 import {
   $activeGatewayProfile,
@@ -216,24 +210,7 @@ function FirstRunOnboarding({
   gatewayOpen: boolean
 }) {
   const account = useStore(useAccountActions().state)
-  const ready = gatewayOpen && account.authenticated
-  useEffect(() => {
-    if (!isMainWindow()) {
-      markOnboardingDecided()
-    } else if (ready) {
-      void decideOnboarding(request, open, { intro: firstRunIntro(), owner: captureFirstRunOwner() })
-    }
-  }, [ready, open, request])
-
-  useEffect(() => {
-    if (!isMainWindow()) {
-      return
-    }
-
-    $onboardingChatOpener.set(open)
-
-    return () => $onboardingChatOpener.set(null)
-  }, [open])
+  useFirstRunOnboarding(request, open, gatewayOpen, account.authenticated)
 
   return null
 }
@@ -1200,10 +1177,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
         {!isAuxiliaryWindow() && <OnboardingEnd />}
         {!isAuxiliaryWindow() && <FreeTierSignInDialog onSelectModel={selectModel} />}
         {!isAuxiliaryWindow() && (
-          <SharedMetricsConsentDialog
-            enabled={gatewayState === 'open'}
-            profile={activeGatewayProfile}
-          />
+          <SharedMetricsConsentDialog enabled={gatewayState === 'open'} profile={activeGatewayProfile} />
         )}
         {!isAuxiliaryWindow() && (
           <DesktopOnboardingOverlay

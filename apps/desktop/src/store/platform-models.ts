@@ -223,7 +223,7 @@ const unavailable = createPlatformModelCatalog(atom<PlatformAccountSnapshot | nu
 let cached: { bridge: NonNullable<Window['hermesDesktop']>['platformAccount']; catalog: typeof unavailable } | undefined
 
 export function platformModelCatalog() {
-  const desktop = window.hermesDesktop
+  const desktop = globalThis.window?.hermesDesktop
 
   if (!desktop?.platformAccount || !desktop.platformModels) {
     return unavailable

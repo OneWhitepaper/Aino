@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 _METADATA = frozenset({'rename', 'archive', 'sidebar'})
 # Prepared off the commit like model, then published as a new frozen policy.
 _POLICY = frozenset({'model', 'reasoning', 'workspace', 'editor_mcp', 'edit_policy'})
+# Commits whose next request re-sends the whole prompt (a route switch, a compaction, a new session).
+_CACHE_REWRITES = frozenset({'model', 'reset', 'compress'})
 # Controls that leave the transcript alone authorize on the lineage owner (see ``_owner_ref``).
 _OWNER_AUTHORIZED = _METADATA | {'delete'}
 _FIELDS = frozenset({'session_id', 'request_id', 'expected_revision', 'operation', 'payload'})
@@ -378,9 +380,8 @@ def _project_committed(authority, ref, operation, result, *, clear_managed=False
     if operation in {'model', 'reasoning', 'workspace', 'edit_policy'}:
         # Every viewer repaints its model, reasoning pill or workspace from the published policy,
         # as main's _emit_session_info did after the live change.
-        from gateway.session_local import local_session_info
-        authority.sessions[ref.session_id].event_stream.publish(
-            ref.session_id, local_session_info(authority, ref), event_type='session.info')
+        from gateway.session_local import publish_local_session_info
+        publish_local_session_info(authority, ref)
     if operation == 'branch':
         from gateway.session_local_recovery import restore_local_session
         restore_local_session(authority, result['branched_session_id'])
@@ -402,6 +403,9 @@ def _project_committed(authority, ref, operation, result, *, clear_managed=False
         # Repeat local retirement on an exact retry too: publication may have
         # failed after the transaction committed. Never repeat the event.
         retire_live_sessions(authority, result['deleted_ids'], require_fence=True)
+    if operation in _CACHE_REWRITES and (live := authority.sessions.get(ref.session_id)) is not None:
+        from gateway.session_usage import publish_cold_cache
+        publish_cold_cache(live, ref.session_id)
 
 
 def retire_live_sessions(authority, session_ids, *, require_fence=False):
@@ -445,7 +449,7 @@ def retire_live_sessions(authority, session_ids, *, require_fence=False):
     from gateway.session_policy import release_launch_secrets, release_session_workspaces
     release_launch_secrets(authority, session_ids)
     release_session_workspaces(authority, session_ids)
-    from tools.async_delegation import allow_for_session
+    from agent.subagents.background import allow_for_session
     from gateway.session_platform_model import binding_key
     from tui_gateway.managed_model_runtime import get_registry
     from gateway.session_vault_prompt import release_unlocks

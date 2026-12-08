@@ -76,7 +76,8 @@ def _parser() -> argparse.ArgumentParser:
 
 def _report(repo: Path, head: str | None) -> int:
     paths = [p for p in gitio.tracked_files(repo, head) if in_scope(p)]
-    measurer = Measurer(repo, resolve_ruff(repo), known_env=gitio.known_env_names(repo, head))
+    measurer = Measurer(repo, resolve_ruff(repo), known_env=gitio.known_env_names(repo, head),
+                        first_party=gitio.first_party_names(repo, head))
     print(summarize_tree(measurer.measure(head, paths)))
     return 0
 
@@ -107,10 +108,11 @@ def run(repo: Path, base: str, head: str | None, as_json: bool = False,
     # Base files are measured too: a deleted .py still needs ruff on the base side.
     needs_ruff = any(p.endswith(".py") for p in (*head_paths, *base_paths))
     ruff = resolve_ruff(repo) if needs_ruff else []
-    measurer = Measurer(repo, ruff, known_env=gitio.known_env_names(repo, base))
-    base_m = measurer.measure(base, base_paths)
+    measurer = Measurer(repo, ruff, known_env=gitio.known_env_names(repo, base),
+                        first_party=gitio.first_party_names(repo, base) | gitio.first_party_names(repo, head))
+    base_m = measurer.measure_base(base, base_paths)
     head_m = measurer.measure(head, head_paths)
-    findings = compare(base_m, head_m, changes, gitio.tree_moves(repo, head))
+    findings = compare(base_m, head_m, changes, gitio.module_moves(repo, head, changes))
     if accepted_upstream:
         _classify_inherited(repo, base, head, accepted_upstream, measurer, findings)
     apply_allows(findings, head_m)
@@ -153,7 +155,7 @@ def _classify_inherited(repo, base, head, upstream, measurer, findings):
     changes = gitio.changed_files(repo, upstream, head)
     old = measurer.measure(upstream, sorted({c.old for c in changes if c.old and in_scope(c.old)}))
     new = measurer.measure(head, sorted({c.new for c in changes if c.new and in_scope(c.new)}))
-    regressions = compare(old, new, changes, gitio.tree_moves(repo, head))
+    regressions = compare(old, new, changes, gitio.module_moves(repo, head, changes))
     keys = {(f.path, f.rule, f.scope, f.line) for f in regressions}
     for finding in findings:
         if finding.rule != "MEASURE" and (finding.path, finding.rule, finding.scope, finding.line) not in keys:

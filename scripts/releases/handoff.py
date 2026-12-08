@@ -35,6 +35,8 @@ def validate_identity(tag: str, commit: str, name: str) -> None:
 
 def validate_commit_identity(commit: str, name: str) -> None:
     """Identity for commit-only handoffs: no tag, an exact full SHA."""
+    if name == "win32-nsis-x64":
+        raise ValueError("NSIS handoff requires a stable attempt claim")
     if (not r2.is_full_sha(commit)
             or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name or "")):
         raise ValueError("Invalid commit handoff identity")
@@ -68,7 +70,12 @@ def validate_receipt(receipt: dict, tag: str, commit: str, name: str) -> list[di
     if (not isinstance(receipt, dict) or receipt.get("schema") != 1
             or receipt.get("tag") != tag or receipt.get("commit") != commit or receipt.get("name") != name):
         raise ValueError("Release handoff identity mismatch")
-    return validate_receipt_files(receipt)
+    files = validate_receipt_files(receipt)
+    if name == "win32-nsis-x64":
+        from scripts.releases.nsis import validate_handoff
+
+        validate_handoff(receipt)
+    return files
 
 
 def validate_commit_receipt(receipt: dict, commit: str, name: str) -> list[dict]:
@@ -174,12 +181,23 @@ def _stage(receipt: dict, selected: dict[str, Path]) -> dict:
     return receipt
 
 
-def stage(tag: str, commit: str, name: str, root: Path, includes: list[str]) -> dict:
+def record(tag: str, commit: str, name: str, root: Path, includes: list[str],
+           *, package_format: str | None = None) -> dict:
+    """Build a local receipt without credentials or publication."""
     validate_identity(tag, commit, name)
     selected = _select_files(root, includes)
     receipt = {"schema": 1, "tag": tag, "commit": commit, "name": name,
                "files": _receipt_file_rows(selected)}
+    if package_format is not None:
+        receipt["format"] = package_format
     validate_receipt(receipt, tag, commit, name)
+    return receipt
+
+
+def stage(tag: str, commit: str, name: str, root: Path, includes: list[str],
+          *, package_format: str | None = None) -> dict:
+    receipt = record(tag, commit, name, root, includes, package_format=package_format)
+    selected = {row["path"]: root / row["path"] for row in receipt["files"]}
     return _stage(receipt, selected)
 
 
@@ -276,11 +294,11 @@ def _fetch_receipts(receipts: list[dict], root: Path,
             creds, base, bucket = credentials
             r2.download_object(creds, base, bucket, key,
                                root / row["path"], r2.amz_timestamp(),
-                               expected_size=row["size"], expected_sha256=row["sha256"])
+                               expected_size=row["size"], expected_sha256=row["sha256"], ranged=True)
         else:
             assert public_base is not None
             r2.download_public_object(public_base, key, root / row["path"],
-                                      expected_size=row["size"], expected_sha256=row["sha256"])
+                                      expected_size=row["size"], expected_sha256=row["sha256"], ranged=True)
     for receipt in receipts:
         (root / receipt_name(receipt["name"])).write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return receipts
@@ -288,7 +306,7 @@ def _fetch_receipts(receipts: list[dict], root: Path,
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["stage", "fetch"])
+    parser.add_argument("command", choices=["stage", "fetch", "record"])
     parser.add_argument("--tag", default=os.environ.get("HERMES_PAYLOAD_TAG") or os.environ.get("RELEASE_TAG"), required=False)
     # Explicit only: a commit claim's legs export HERMES_BUILD_COMMIT (its Commit<sha7> identity)
     # beside the claim tag, and stage under the claim archive like every candidate.
@@ -300,9 +318,21 @@ def main(argv: list[str] | None = None) -> None:
                         help="Artifact commit. Must equal --commit-build when both are supplied.")
     parser.add_argument("--name", action="append", required=True)
     parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--include", action="append")
+    parser.add_argument("--format", choices=["nsis"], dest="package_format")
     parser.add_argument("--public-base", help="Fetch from the public archive without R2 credentials")
     args = parser.parse_args(argv)
+    if args.package_format and (args.command not in ("stage", "record") or args.name != ["win32-nsis-x64"]
+                                or args.commit_build or args.channel_request):
+        parser.error("NSIS format requires its own stable claim handoff")
+    if args.command == "record":
+        if args.commit_build or args.channel_request or args.public_base or len(args.name) != 1 or not args.include or not args.out:
+            parser.error("record requires a tag, one name, includes and --out; no channel or commit mode")
+        receipt = record(args.tag, args.commit, args.name[0], args.root, args.include,
+                         package_format=args.package_format)
+        args.out.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        return
     if args.public_base is not None and args.command != 'fetch':
         parser.error('--public-base is only supported for fetch')
     if args.channel_request:
@@ -338,7 +368,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "stage":
         if len(args.name) != 1 or not args.include:
             parser.error("stage needs one name and at least one include pattern")
-        stage(args.tag, args.commit, args.name[0], args.root, args.include)
+        options = {"package_format": args.package_format} if args.package_format else {}
+        stage(args.tag, args.commit, args.name[0], args.root, args.include, **options)
     else:
         fetch(args.tag, args.commit, args.name, args.root, args.include, public_base=args.public_base)
 

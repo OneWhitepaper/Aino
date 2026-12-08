@@ -7,7 +7,7 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:OS -cne 'Windows_NT') { throw 'Disp
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 $spec = Get-Content -LiteralPath $SpecPath -Raw | ConvertFrom-Json
 function Assert-ObservedProcess {
-    $actual = @(Main-Processes $spec.exe | Where-Object { $_.ProcessId -eq $spec.pid })
+    $actual = Main-Processes $spec.exe -Filter { $_.ProcessId -eq $spec.pid }
     if ($actual.Count -ne 1 -or ([DateTimeOffset]$actual[0].CreationDate).ToUnixTimeMilliseconds() -ne $spec.startedAt) {
         throw 'Automatic NEW process identity changed during observation'
     }

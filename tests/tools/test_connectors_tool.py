@@ -126,7 +126,7 @@ def _session_tool_names(enabled_toolsets, *, connectors, disabled_toolsets=None)
     check_fn, not about how many MCP servers the developer running the suite
     happens to have configured.
     """
-    from model_tools import _compute_tool_definitions
+    from tools.schemas import _compute_tool_definitions
     from tools.registry import invalidate_check_fn_cache
 
     with patch("tools.connectors.gateway.config.connectors_available",
@@ -147,7 +147,7 @@ def _session_tool_names(enabled_toolsets, *, connectors, disabled_toolsets=None)
 
 def test_cli_session_gets_the_tool_outside_a_code_workspace(tmp_path, monkeypatch):
     """The path a plain `hermes` run takes: _get_platform_tools, no git cwd."""
-    from hermes_cli.tools_config import _get_platform_tools
+    from tools.toolsets import _get_platform_tools
 
     monkeypatch.chdir(tmp_path)
     enabled = sorted(_get_platform_tools({}, "cli", include_default_mcp_servers=True))
@@ -186,7 +186,7 @@ def test_focus_mode_coding_posture_gets_the_tool(monkeypatch):
 
 def test_hosted_eligibility_does_not_hide_local_mcp_management(tmp_path, monkeypatch):
     """Local installation remains available while the hosted handler still rejects access."""
-    from hermes_cli.tools_config import _get_platform_tools
+    from tools.toolsets import _get_platform_tools
     from tools.registry import registry
     from tui_gateway.server import _load_enabled_toolsets
 
@@ -213,7 +213,7 @@ def test_operator_can_still_turn_it_off(tmp_path, monkeypatch):
     like any other. Naming a platform composite instead must NOT strip it —
     that branch preserves core tools on purpose (#33924).
     """
-    from hermes_cli.tools_config import _get_platform_tools
+    from tools.toolsets import _get_platform_tools
 
     monkeypatch.chdir(tmp_path)
     enabled = sorted(_get_platform_tools({}, "cli", include_default_mcp_servers=True))
@@ -227,7 +227,7 @@ def test_operator_can_still_turn_it_off(tmp_path, monkeypatch):
 
 
 def test_tool_is_never_deferrable():
-    from tools.tool_search import is_deferrable_tool_name
+    from tools.deferral import is_deferrable_tool_name
 
     # Core names short-circuit before the toolset check, so listing
     # "connections" in _DIRECT_SURFACE_TOOLSETS would be redundant.

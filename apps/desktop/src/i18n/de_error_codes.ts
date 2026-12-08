@@ -8,6 +8,14 @@ export const deErrorCodes: Partial<ThreadCopy['errorCodes']> = {
     title: 'Ergebnis der Anfrage unbestätigt',
     body: 'Die vollständige Antwort wurde nicht empfangen. Dein Chat und vorhandene Antwortteile sind gespeichert. Die Anfrage könnte bereits ausgeführt worden sein; Aino hat sie nicht automatisch erneut gesendet. Prüfe ausgeführte Aktionen, bevor du erneut sendest.'
   },
+  managed_image_service_error: {
+    title: 'Der Bilddienst hat einen Fehler gemeldet',
+    body: 'Der Bilddienst hat statt eines Bildes einen Fehler gemeldet. Dein Chat ist gespeichert. Aino hat die Anfrage nicht erneut gesendet. Prüfe vor einem neuen Versuch deinen Verbrauch, falls du nicht weißt, ob Kosten angefallen sind.'
+  },
+  managed_image_delivery_error: {
+    title: 'Das Bild konnte nicht lokal gespeichert werden',
+    body: 'Der Bilddienst hat Bilddaten geliefert, aber Aino konnte sie nicht speichern. Prüfe den freien Speicherplatz und die Schreibberechtigungen. Aino hat kein weiteres Bild angefordert.'
+  },
   managed_billing_unavailable: {
     title: 'Planstatus nicht verfügbar',
     body: 'Prüfen Sie Abonnement und Ablaufdatum unter Mein Konto. Senden Sie nach Wiederherstellung des Zugriffs erneut oder wählen Sie ein verfügbares Modell.'

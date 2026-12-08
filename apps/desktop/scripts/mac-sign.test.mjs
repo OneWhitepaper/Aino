@@ -10,6 +10,8 @@ import { Arch, MacPackager } from 'app-builder-lib'
 import { MacTargetHelper } from 'app-builder-lib/internal'
 import { test, vi } from 'vitest'
 
+import { thinPayloadBinaries } from './thin-payload.mjs'
+
 const require = createRequire(import.meta.url)
 const config = require('../electron-builder.config.cjs')
 const repo = path.resolve(import.meta.dirname, '../../..')
@@ -91,13 +93,29 @@ function armEnvironment(f) {
   vi.stubEnv('PYTHONPATH', undefined)
 }
 
-test('builder dispatch refreshes real facts after every payload signature and before the outer seal', async () => {
+function cuaDriverFixture(payload, macho) {
+  const driver = path.join(payload, 'tools', 'cua-driver-0.21.0-darwin-arm64', 'CuaDriver.app')
+  return Object.entries({
+    'Contents/MacOS/cua-driver': macho,
+    'Contents/Frameworks/CuaKit.framework/Versions/A/CuaKit': macho,
+    'Contents/_CodeSignature/CodeResources': Buffer.from('vendor seal')
+  }).map(([relative, bytes]) => {
+    const file = path.join(driver, relative)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, bytes)
+    return [file, bytes]
+  })
+}
+
+test('uncached builder signing preserves the vendor driver while signing Aino and refreshing payload facts', async () => {
   const f = fixture()
+  const driverFiles = cuaDriverFixture(f.payload, fs.readFileSync(f.binaries[0]))
   const signed = []
   const commands = []
   let outerFacts
   let digestsAtSeal
   armEnvironment(f)
+  vi.stubEnv('HERMES_MAC_SIGNATURE_CACHE', undefined)
   // Execute the installed walk and argument builders; intercept only native codesign.
   const native = vi.spyOn(childProcess, 'execFile').mockImplementation((file, args, options, callback) => {
     try {
@@ -125,6 +143,9 @@ test('builder dispatch refreshes real facts after every payload signature and be
   })
   try {
     await signThroughBuilder(f)
+    for (const [file, bytes] of driverFiles) {
+      assert.ok(fs.readFileSync(file).equals(bytes), `vendor bundle was modified: ${file}`)
+    }
     assert.equal(signed.at(-1), f.app)
     assert.deepEqual(new Set(signed.slice(0, -1)), new Set([...f.binaries, f.nested]))
     assert.ok(!signed.includes(f.ignored))
@@ -145,6 +166,26 @@ test('builder dispatch refreshes real facts after every payload signature and be
     fs.rmSync(f.root, { recursive: true, force: true })
   }
 }, 30000)
+
+test.runIf(process.platform === 'darwin')('afterPack thinning leaves the universal vendor bundle intact', () => {
+  const payload = fs.mkdtempSync(path.join(os.tmpdir(), 'mac-cua-thinning-'))
+  try {
+    const fat = Buffer.alloc(64)
+    fat.writeUInt32BE(0xcafebabe)
+    fat.writeUInt32BE(2, 4)
+    fat.writeUInt32BE(0x01000007, 8) // x64
+    fat.writeUInt32BE(0x0100000c, 28) // arm64
+    const driverFiles = cuaDriverFixture(payload, fat)
+    // The header triggers the normal lipo path, which must not run on any
+    // file inside the vendor bundle, even if it carries multiple slices.
+    assert.equal(thinPayloadBinaries(payload, 'arm64'), 0)
+    for (const [file, bytes] of driverFiles) {
+      assert.ok(fs.readFileSync(file).equals(bytes), `vendor bundle was modified: ${file}`)
+    }
+  } finally {
+    fs.rmSync(payload, { recursive: true, force: true })
+  }
+})
 
 test('payload digest refresh rejects corrupt and missing PM facts but skips payload-free builds', () => {
   const f = fixture()

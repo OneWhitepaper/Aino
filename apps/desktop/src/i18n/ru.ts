@@ -21,6 +21,7 @@ import { ruCronControl } from './ru_cron_control'
 import { ruErrorCodes } from './ru_error_codes'
 import { ruFirstRun } from './ru_first_run'
 import { ruGatewayHost } from './ru_gateway_host'
+import { ruInbox } from './ru_inbox'
 import { ruMemoryLayers } from './ru_memory_layers'
 import { ruModelMenu } from './ru_model_menu'
 import { ruModelSettings } from './ru_model_settings'
@@ -364,6 +365,7 @@ const ruBaseOverrides = {
   catalog: ruCatalog,
   connectors: ruConnectors.connectors,
   sharedMetrics: ruSharedMetrics,
+  inbox: ruInbox,
   firstRun: ruFirstRun,
   sessionImport: ruConnectors.sessionImport,
   common: {
@@ -1440,6 +1442,15 @@ const ruBaseOverrides = {
       removeTerminalRunning: provider => `Выполняется отключение ${provider} в терминале…`,
       removedTitle: 'Аккаунт удалён',
       removedMessage: provider => `${provider} удалён.`,
+      revokeFailedTitle: 'Локальные учётные данные удалены — отзыв на сервере не удался',
+      revokeFailedMessage: provider => `Локальный вход в ${provider} удалён, но отозвать доступ на сервере не удалось.`,
+      revokeFailedMessageWithUrl: (provider, url) =>
+        `Локальный вход в ${provider} удалён, но отозвать доступ на сервере не удалось. Отзовите доступ на ${url}.`,
+      manageConnections: 'Управлять подключёнными приложениями',
+      signOutLocal: 'Выйти на этом устройстве',
+      disconnectAccount: 'Отключить аккаунт',
+      signOutConfirm: 'Другие устройства, вошедшие в этот аккаунт, останутся подключёнными.',
+      disconnectConfirm: 'Доступ Hermes у провайдера будет отозван, а учётные данные на этом устройстве удалены.',
       failedRemove: provider => `Не удалось удалить ${provider}`,
       noProviderKeys: 'API-ключи провайдеров недоступны.',
       searchKeys: 'Поиск провайдеров…',
@@ -2715,7 +2726,8 @@ const ruBaseOverrides = {
       cron: 'Запланированные задачи',
       profiles: 'Управление ботами',
 
-      skills: 'Возможности'
+      skills: 'Возможности',
+      inbox: 'Входящие'
     },
     viewAllSessions: 'Все разговоры',
     searchAria: 'Поиск сеансов',
@@ -2945,24 +2957,19 @@ const ruBaseOverrides = {
       '/queue': 'Добавить, просмотреть, изменить, удалить, переместить или очистить запросы в очереди',
       '/steer': 'Добавить сообщение после следующего вызова инструмента без прерывания',
       '/goal': 'Задать постоянную цель, над которой Hermes работает до завершения',
-      '/heartbeat': 'Задать повторяющийся запрос для этого сеанса в состоянии простоя',
       '/refine': 'Проанализировать беседу и сохранить выводы в памяти или навыках',
       '/review': 'Запустить независимого субагента для проверки обсуждаемой работы',
       '/loop': 'Повторять запрос с заданным интервалом в этом сеансе',
       '/plan': 'Записать план реализации в Markdown в .hermes/plans/ без выполнения',
       '/moa': 'Выполнить запрос через Mixture of Agents, затем вернуть исходную модель',
-      '/subgoal': 'Добавить или изменить критерии активной цели',
       '/status': 'Показать состояние текущего сеанса',
-      '/egress': 'Показать состояние исходящего прокси Docker',
       '/context': 'Показать использование контекста, категории, статистику сжатия и скорость обработки',
       '/whoami': 'Показать права доступа к слеш-командам',
       '/profile': 'Переключить активный бот Aino',
       '/codex-runtime': 'Переключить среду Codex app-server для моделей OpenAI/Codex',
       '/personality': 'Выбрать готовую личность',
-      '/battery': 'Переключить цветной индикатор батареи в строке состояния',
       '/timestamps': 'Переключить метки времени в сообщениях и /history',
       '/diff': 'Показать изменения Git в рабочем каталоге',
-      '/focus': 'Переключить вид только с запросом и итоговым ответом',
       '/yolo': 'Переключить YOLO — автоматически одобрять опасные команды',
       '/approvals': 'Показать или задать постоянный режим одобрения опасных команд',
       '/reasoning': 'Управлять уровнем и отображением рассуждений',
@@ -2980,8 +2987,6 @@ const ruBaseOverrides = {
       '/browser': 'Управлять браузером агента [connect|disconnect|status]',
       '/palette': 'Открыть палитру команд',
       '/usage': 'Показать расход токенов и лимиты; reset использует накопленный сброс лимита Codex',
-      '/subscription': 'Показать план Nous и изменить его в браузере',
-      '/topup': 'Показать баланс Nous и управлять оплатой',
       '/platform': 'Приостановить, возобновить или перечислить сбоящие платформы шлюза',
       '/version': 'Показать версию Hermes Agent',
       '/debug':
@@ -3493,9 +3498,9 @@ const ruBaseOverrides = {
     percentUsed: percent => `${percent} использовано`,
     resetsIn: duration => `сброс через ${duration}`,
     usageLevels: { free: 'Бесплатно', top_tier: 'Крупная' },
+    largeFootnote: 'Крупные модели также расходуют месячный лимит крупных моделей.',
     sectionRecommended: 'Рекомендуемые',
-    sectionOther: 'Другие модели',
-    largeFootnote: 'Крупные модели также расходуют месячный лимит крупных моделей.'
+    sectionOther: 'Другие модели'
   },
 
   modelVisibility: {
@@ -3590,6 +3595,12 @@ const ruBaseOverrides = {
       closeCommandCenter: 'Закрыть командный центр',
       openCommandCenter: 'Открыть командный центр',
       showTerminal: 'Показать терминал',
+      promptCacheLive: 'Кэш активен',
+      promptCacheCold: 'Кэш остыл',
+      promptCacheLiveTitle: until =>
+        `Кэш промпта активен до ${until} — следующее сообщение использует его, обойдётся дешевле и начнётся быстрее`,
+      promptCacheColdTitle: 'Кэш промпта остыл — следующее сообщение заново обработает весь промпт по полной цене',
+      togglePromptCache: 'Кэш промпта',
       hideTerminal: 'Скрыть терминал',
       gateway: 'Шлюз',
       backend: 'Бэкенд',
@@ -4015,6 +4026,7 @@ const ruBaseOverrides = {
       hideRecord: 'Скрыть эту запись',
       copyCode: 'Копировать код',
       renderingImage: 'Рендеринг изображения',
+      imageResultMissing: 'Изображение не получено',
       copyOutput: 'Копировать вывод',
       copyCommand: 'Копировать команду',
       copyContent: 'Копировать содержимое',
@@ -4140,10 +4152,11 @@ const ruBaseOverrides = {
   prompts: {
     gatewayDisconnected: 'Шлюз Hermes не подключён',
     sudoSendFailed: 'Не удалось отправить пароль sudo',
+    sudoRequestClosed: 'Команда больше не ждёт пароль. Запустите её снова.',
     secretSendFailed: 'Не удалось отправить секрет',
     sudoTitle: 'Пароль администратора',
     sudoDesc:
-      'Проверьте команду перед вводом пароля sudo. Пароль отправляется агенту, который её выполняет, и кэшируется на время сеанса.',
+      'Проверьте команду перед вводом пароля sudo. Hermes хранит его в памяти и передаёт sudo, а не модели, для этой команды и всех последующих команд sudo в этом сеансе. Вывод команды по-прежнему передаётся модели.',
     sudoCommandUnavailable: 'Агент не предоставил команду. Отмените запрос, если не можете проверить её в разговоре.',
     sudoInstallDesc:
       'Hermes нужен ваш пароль sudo, чтобы установить пакеты Bot Screen (TigerVNC + Xfce) на хосте шлюза. Он отправляется только на этот хост.',

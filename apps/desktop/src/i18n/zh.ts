@@ -1,4 +1,4 @@
-// health: allow FILE_LINES -- locale data: translated copy for the usage-window plan UI (allowance gauges, Large/Free tags, the limit card), one key per string
+// health: allow FILE_LINES -- locale data: translated copy for the usage-window plan UI (allowance gauges, multiplier/Free chips, the limit card), one key per string
 import { defineFieldCopy } from '@/app/settings/field-copy'
 
 import { accountLogin, accountPage } from './account-page'
@@ -23,6 +23,7 @@ import { zhErrorCodes } from './zh_error_codes'
 import { zhErrorLayers } from './zh_error_layers'
 import { zhFirstRun } from './zh_first_run'
 import { zhGatewayHost } from './zh_gateway_host'
+import { zhInbox } from './zh_inbox'
 import { zhLocalModels } from './zh_local_models'
 import { zhMemoryLayers } from './zh_memory_layers'
 import { zhMessaging } from './zh_messaging'
@@ -358,6 +359,7 @@ export const zhOverrides = {
     }
   },
   sharedMetrics: zhSharedMetrics,
+  inbox: zhInbox,
   firstRun: zhFirstRun,
   intro: introZh,
   connectors: zhConnectorCard,
@@ -1210,7 +1212,7 @@ export const zhOverrides = {
         '设置聊天消息和输入框的文字方向。“自动”根据每段的第一个字母判断；混合文本排列不对时，可手动选择方向。代码始终从左到右显示。',
       textDirection: { auto: '自动', rtl: '从右到左', ltr: '从左到右' },
       introSplashTitle: '开场标识',
-      introSplashDesc: '空白对话中显示的字标和提示语。',
+      introSplashDesc: '空白对话中显示的标志和提示语。',
       modelPricingTitle: '模型价格',
       modelPricingDesc: '在模型选择器中显示每百万 token 的输入、输出和缓存读取价格。',
       reactionsTitle: '消息回应',
@@ -2287,6 +2289,15 @@ export const zhOverrides = {
       removeTerminalRunning: provider => `正在终端中断开 ${provider}…`,
       removedTitle: '账号已移除',
       removedMessage: provider => `${provider} 已移除。`,
+      revokeFailedTitle: '已移除本地凭据 — 远程撤销失败',
+      revokeFailedMessage: provider => `已移除 ${provider} 的本地登录，但远程撤销失败。`,
+      revokeFailedMessageWithUrl: (provider, url) =>
+        `已移除 ${provider} 的本地登录，但远程撤销失败。请在 ${url} 撤销访问权限。`,
+      manageConnections: '管理已关联的应用',
+      signOutLocal: '在此设备上退出登录',
+      disconnectAccount: '断开账户连接',
+      signOutConfirm: '登录此账户的其他设备将保持连接。',
+      disconnectConfirm: '这将在服务提供方处撤销 Hermes 的访问权限，并移除此设备上的凭据。',
       failedRemove: provider => `无法移除 ${provider}`,
       noProviderKeys: '没有可用的提供方 API 密钥。',
       searchKeys: '搜索提供方…',
@@ -3804,7 +3815,8 @@ export const zhOverrides = {
       cron: '定时任务',
       profiles: 'Bot 管理',
 
-      skills: '技能与工具'
+      skills: '技能与工具',
+      inbox: '收件箱'
     },
     viewAllSessions: '查看所有会话',
     searchAria: '搜索会话',
@@ -4848,9 +4860,9 @@ export const zhOverrides = {
     percentUsed: percent => `已用 ${percent}`,
     resetsIn: duration => `${duration}后重置`,
     usageLevels: { free: '免费', top_tier: '大' },
+    largeFootnote: '大型模型也会消耗你的每月大型模型额度。',
     sectionRecommended: '推荐',
-    sectionOther: '其他模型',
-    largeFootnote: '大型模型也会消耗你的每月大型模型额度。'
+    sectionOther: '其他模型'
   },
 
   modelVisibility: {
@@ -4964,6 +4976,11 @@ export const zhOverrides = {
       closeCommandCenter: '关闭命令中心',
       openCommandCenter: '打开命令中心',
       showTerminal: '显示终端',
+      promptCacheLive: '缓存有效',
+      promptCacheCold: '缓存失效',
+      promptCacheLiveTitle: until => `提示缓存有效至 ${until} — 下一条消息会复用它，更便宜也更快开始`,
+      promptCacheColdTitle: '提示缓存已失效 — 下一条消息会按全价重新处理完整提示',
+      togglePromptCache: '提示缓存',
       hideTerminal: '隐藏终端',
       gateway: '运行服务',
       backend: '后端',
@@ -5510,7 +5527,7 @@ export const zhOverrides = {
         },
         usage_window: {
           title: '包含用量已用完',
-          body: '你的方案包含的用量已用完，将在重置后恢复。在 /topup 中添加额度即可继续。'
+          body: '你的方案包含的用量已用完，将在重置后恢复。在 /billing topup 中添加额度即可继续。'
         }
       },
       errorAuthKinds: {
@@ -5728,6 +5745,7 @@ export const zhOverrides = {
       statusRecovered: '已恢复',
       statusDone: '完成',
       resultUnavailable: '结果不可用',
+      imageResultMissing: '未获取到图片',
       resultInterrupted: '已中断',
       memoryWriteNoted: '已记下记忆写入',
       actions: {
@@ -5919,6 +5937,7 @@ export const zhOverrides = {
   prompts: {
     gatewayDisconnected: 'Hermes 网关未连接',
     sudoSendFailed: '无法发送 sudo 密码',
+    sudoRequestClosed: '命令已不再等待密码。请再运行一次。',
     secretSendFailed: '无法发送密钥',
     sudoTitle: '管理员密码',
     sudoDesc: '输入 sudo 密码前，请先检查命令。密码会发送给执行命令的智能体，并在本次会话中缓存。',

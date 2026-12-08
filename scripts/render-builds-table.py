@@ -62,6 +62,9 @@ from scripts.releases.downloads_page import (
     _link,
     _page,
     _table,
+    parse_assets as _parse_assets,
+    table_rows as _table_rows,
+    filter_names_for_version as _filter_names_for_version,
     smoke_html,
     smoke_markdown,
     supersedes,
@@ -80,85 +83,22 @@ _APP_TITLES = {"HermesBundled": "Hermes Desktop", "HermesLight": "Hermes Light (
 _BUNDLED_PATTERN = "(?:" + "|".join(re.escape(name) for name in
                                   dict.fromkeys(("HermesBundled", _PRODUCTS["bundled"]["artifactNamePascal"]))) + ")"
 
-# Asset name shapes (electron-builder artifactName in
-# apps/desktop/electron-builder.config.cjs):
-#   Hermes-0.28.0-mac-arm64.dmg        (bundled)
-#   HermesBundled-0.28.0-win-x64.msix  (bundled)
-_ASSET_RE = re.compile(
-    r"^(?P<app>" + "|".join(re.escape(name) for name in _APP_TITLES) + r")-(?P<version>[^-]+)"
-    r"-(?P<os>mac|win|linux)-(?P<arch>x64|arm64)\.(?P<ext>dmg|msix|AppImage)$"
-)
-
-_OS_LABEL = {"mac": "macOS", "win": "Windows", "linux": "Linux (AppImage)"}
-_ARCH_LABEL = {
-    ("mac", "arm64"): "Apple Silicon (M-series)",
-    ("mac", "x64"): "Intel",
-    ("win", "x64"): "x86 (64-bit)",
-    ("win", "arm64"): "ARM (arm64 / aarch64)",
-    ("linux", "x64"): "x86 (64-bit)",
-    ("linux", "arm64"): "arm64",
-}
-_KIND_LABEL = {"dmg": "DMG", "msix": "MSIX", "AppImage": "AppImage"}
-_ROW_ORDER = [("mac", "arm64"), ("mac", "x64"), ("win", "x64"), ("win", "arm64"),
-              ("linux", "x64"), ("linux", "arm64")]
-# Linux AppImages are diagnostic builds: staged in the tag archive, kept off download tables.
-_UNLISTED_OS = frozenset({"linux"})
-
-
 def parse_assets(names: list[str]) -> dict[str, dict[tuple[str, str], tuple[str, str]]]:
-    """{app: {(os, arch): (full_key, ext)}} for table-shaped assets only.
-
-    Object keys are releases/tag/<tag>/<filename>; the shape match runs on
-    the basename, but the stored name keeps the full key so the download
-    link points at the object's real location.
-    """
-    out: dict[str, dict[tuple[str, str], tuple[str, str]]] = {app: {} for app in _APP_TITLES}
-    for name in names:
-        base = name.rsplit("/", 1)[-1]
-        m = _ASSET_RE.match(base)
-        if m:
-            out[m.group("app")][(m.group("os"), m.group("arch"))] = (name, m.group("ext"))
-    return out
+    return _parse_assets(names, _APP_TITLES)
 
 
-def table_rows(assets_by_app: dict) -> list[tuple[str, list[tuple[str, str, str, str]]]]:
-    """[(section title, [(os label, arch label, kind label, object key), ...]), ...].
-
-    The ONE row set every sink renders (release-body markdown, R2 page);
-    a row exists only for an object that is actually in the bucket.
-    """
-    sections: list[tuple[str, list[tuple[str, str, str, str]]]] = []
-    for app, title in _APP_TITLES.items():
-        rows = []
-        for key in _ROW_ORDER:
-            entry = assets_by_app.get(app, {}).get(key)
-            if not entry or key[0] in _UNLISTED_OS:
-                continue
-            name, ext = entry
-            rows.append((_OS_LABEL[key[0]], _ARCH_LABEL[key], _KIND_LABEL[ext], name))
-        if rows:
-            sections.append((title, rows))
-    return sections
+def table_rows(assets_by_app: dict, *, windows_autoupdate_verified: bool = False) -> list[tuple[str, list[tuple[str, str, str, str]]]]:
+    return _table_rows(assets_by_app, _APP_TITLES, windows_autoupdate_verified=windows_autoupdate_verified,
+                       bundled_app=_PRODUCTS["bundled"]["artifactNamePascal"])
 
 
 def filter_names_for_version(names: list[str], version: str) -> list[str]:
-    """Table-shaped names whose embedded version equals `version` (exact, not prefix).
-
-    Matches on the basename (keys carry the releases/tag/<tag>/ prefix) and
-    returns the full keys.
-    """
-    out = []
-    for name in names:
-        base = name.rsplit("/", 1)[-1]
-        m = _ASSET_RE.match(base)
-        if m and m.group("version") == version:
-            out.append(name)
-    return out
+    return _filter_names_for_version(names, version, _APP_TITLES)
 
 
 # Downloadable assets a commit claim stages in its archive: matches _COMMIT_EXPECTED so the
 # Stable Release commit page keeps every downloadable artifact the legacy commit page listed
-# (including universal .msixbundle, macOS .zip and Termux .deb, which _ASSET_RE omits).
+# (including universal .msixbundle, macOS .zip and Termux .deb, which the normal table omits).
 _COMMIT_CLAIM_ASSETS = (
     ("Windows", "Universal (x64 + arm64)", "MSIXBUNDLE", r"^" + _BUNDLED_PATTERN + r"-[^-]+-win\.msixbundle$"),
     ("Windows", "x86 (64-bit)", "MSIX", r"^" + _BUNDLED_PATTERN + r"-[^-]+-win-x64\.msix$"),
@@ -183,10 +123,11 @@ def commit_claim_rows(names: list[str]) -> list[tuple[str, str, str, str]]:
 
 def render_tables(assets_by_app: dict, base_url: str,
                   incomplete_jobs: list[str] | None = None,
-                  run_url: str | None = None, *, smoke_results: dict | None = None) -> str:
+                  run_url: str | None = None, *, smoke_results: dict | None = None,
+                  windows_autoupdate_verified: bool = False) -> str:
     """The replacement block: marker + tables + end marker."""
     sections = []
-    for title, rows in table_rows(assets_by_app):
+    for title, rows in table_rows(assets_by_app, windows_autoupdate_verified=windows_autoupdate_verified):
         lines = [
             f"| {os_name} | {arch} | [{kind}]({r2.public_url_for(base_url, name)}) |"
             for os_name, arch, kind, name in rows
@@ -402,7 +343,8 @@ def render_page(tag: str, assets_by_app: dict, base_url: str,
                 run_url: str | None = None, *, repo: str = DEFAULT_REPO,
                 smoke_results: dict | None = None, commit: str | None = None,
                 bundle_env: dict[str, str | None] | None = None,
-                commit_files: list[str] | None = None) -> str:
+                commit_files: list[str] | None = None,
+                windows_autoupdate_verified: bool = False) -> str:
     """The tag/channel page: the release-body download table as HTML."""
     from hermes_cli.update_channel import is_commit_tag
 
@@ -453,7 +395,7 @@ def render_page(tag: str, assets_by_app: dict, base_url: str,
                  for platform, arch, kind, key in rows],
             ))
     else:
-        sections = table_rows(assets_by_app)
+        sections = table_rows(assets_by_app, windows_autoupdate_verified=windows_autoupdate_verified)
         if not sections:
             body.append("<p>No downloadable artifacts were staged for this build.</p>")
         for title, rows in sections:
@@ -529,13 +471,25 @@ def existing_page(key: str) -> str | None:
 
 
 def write_channel_page(tag: str, assets_by_app: dict, base_url: str,
-                       *, repo: str = DEFAULT_REPO, smoke_results: dict | None = None) -> str | None:
+                       *, repo: str = DEFAULT_REPO, smoke_results: dict | None = None,
+                       windows_autoupdate_verified: bool = False) -> str | None:
     """Publish releases/<channel>/index.html for the tag's own channel."""
     key = r2.channel_page_key_for(r2.channel_for_tag(tag))
     if not supersedes(existing_page(key), tag):
         print(f"::warning::{key} already describes a newer release; leaving it unchanged")
         return None
-    return write_page(key, render_page(tag, assets_by_app, base_url, repo=repo, smoke_results=smoke_results), base_url)
+    return write_page(
+        key,
+        render_page(
+            tag,
+            assets_by_app,
+            base_url,
+            repo=repo,
+            smoke_results=smoke_results,
+            windows_autoupdate_verified=windows_autoupdate_verified,
+        ),
+        base_url,
+    )
 
 
 def r2_object_names_under(prefix: str) -> list[str]:
@@ -618,7 +572,8 @@ def _render_commit_summary(args, smoke_results: dict) -> int:
 
 
 def _write_tag_page(args, archive: str, assets: dict, incomplete: list[str],
-                    smoke_results: dict, *, commit_files: list[str] | None = None) -> None:
+                    smoke_results: dict, *, commit_files: list[str] | None = None,
+                    windows_autoupdate_verified: bool = False) -> None:
     """The archive's own page. A commit build's page links its commit, lists every staged
     downloadable artifact and lists its bundle defaults."""
     from hermes_cli.update_channel import is_commit_tag
@@ -630,8 +585,17 @@ def _write_tag_page(args, archive: str, assets: dict, incomplete: list[str],
                            repo=args.repo, smoke_results=smoke_results,
                            commit=args.candidate_commit if commit_page else None,
                            bundle_env=decode(args.bundle_env_json) if commit_page else None,
-                           commit_files=commit_files if commit_page else None),
+                           commit_files=commit_files if commit_page else None,
+                           windows_autoupdate_verified=windows_autoupdate_verified),
                args.r2_base_url)
+
+
+def _windows_autoupdate_verified(candidate: dict | None, *, commit_claim: bool) -> bool:
+    if candidate is None or commit_claim:
+        return False
+    from scripts.bundles.msix_autoupdate import has_verified_windows_autoupdate
+
+    return has_verified_windows_autoupdate(candidate)
 
 
 def _finish_commit_build(args, parser, archive: str, block: str, names: list[str]) -> int:
@@ -734,6 +698,7 @@ def main() -> int:
     incomplete: list[str] = []
     assets: dict = {}
     commit_files: list[str] | None = None
+    windows_autoupdate_verified = _windows_autoupdate_verified(candidate, commit_claim=commit_claim)
     if args.pending_run_url:
         block = render_pending(args.pending_run_url)
         names: list[str] = []
@@ -754,11 +719,26 @@ def main() -> int:
                 names = [name for name in names if name in admitted]
             assets = parse_assets(names)
             incomplete = [] if candidate is not None else incomplete_release_jobs(os.environ.get("RELEASE_NEEDS"))
-            block = render_tables(assets, args.r2_base_url, incomplete, args.run_url, smoke_results=smoke_results)
+            block = render_tables(
+                assets,
+                args.r2_base_url,
+                incomplete,
+                args.run_url,
+                smoke_results=smoke_results,
+                windows_autoupdate_verified=windows_autoupdate_verified,
+            )
         # A failed run still owns its tag page, never the channel pointer
         # consumed by source updates. Missing artifacts never become downloads.
         if not args.dry_run:
-            _write_tag_page(args, archive, assets, incomplete, smoke_results, commit_files=commit_files)
+            _write_tag_page(
+                args,
+                archive,
+                assets,
+                incomplete,
+                smoke_results,
+                commit_files=commit_files,
+                windows_autoupdate_verified=windows_autoupdate_verified,
+            )
 
     if commit_claim:
         return _finish_commit_build(args, parser, archive, block, names)
@@ -778,7 +758,14 @@ def main() -> int:
     release = json.loads(view.stdout)
     body = release.get("body") or ""
     if not args.pending_run_url and not args.dry_run and not incomplete and names and not args.no_channel_page:
-        write_channel_page(args.tag, assets, args.r2_base_url, repo=args.repo, smoke_results=smoke_results)
+        write_channel_page(
+            args.tag,
+            assets,
+            args.r2_base_url,
+            repo=args.repo,
+            smoke_results=smoke_results,
+            windows_autoupdate_verified=windows_autoupdate_verified,
+        )
     if MARKER not in body:
         print("::warning::release body has no HERMES_BUILDS_TABLE marker; leaving it unchanged")
         return 0

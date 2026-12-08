@@ -12,11 +12,13 @@ from dataclasses import dataclass
 import logging
 from typing import Any, Dict, Optional, Tuple
 
+from agent.managed_inference_errors import managed_tool_failure_result
 from agent.message_metadata import append_message
 from agent.message_sanitization import normalize_provider_tool_call_ids
-from session_rules.turns import coalesce_tool_call_id
+from agent.tool_result_classification import terminal_tool_failure
 from agent.turn_preflight import compress_after_tool_results
 from agent.turn_tool_validation import validate_tool_calls
+from session_rules.turns import coalesce_tool_call_id
 
 logger = logging.getLogger("agent.conversation_loop")
 
@@ -182,11 +184,17 @@ def run_tool_round(
 
     finish_tool_round(agent)
 
-    from agent.tool_result_classification import is_terminal_tool_failure
-    from agent.managed_inference_errors import ManagedOperationUnknown, managed_failure_result
-    if any(row.get("role") == "tool" and is_terminal_tool_failure(row)
-           for row in messages[tool_results_start:]):
-        return _verdict("return", managed_failure_result(agent, ManagedOperationUnknown(), messages, api_call_count))
+    terminal_failures = [
+        failure for row in messages[tool_results_start:]
+        if row.get("role") == "tool" and (failure := terminal_tool_failure(row)) is not None
+    ]
+    if terminal_failures:
+        # A known error from one tool cannot establish the outcome of a sibling.
+        failure = next((f for f in terminal_failures if f["failure_reason"] == "managed_operation_unknown"),
+                       terminal_failures[0])
+        return _verdict("return", managed_tool_failure_result(
+            agent, failure, messages, api_call_count, committed_text=assistant_msg.get("content"),
+        ))
 
     if getattr(agent, "_incremental_persistence_failed", False):
         # Tool result could not be made canonical: never send the in-memory result to

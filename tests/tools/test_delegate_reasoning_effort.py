@@ -8,7 +8,7 @@ import threading
 import pytest
 
 from hermes_constants import get_hermes_home
-from tools import delegate_tool
+from agent.subagents import spawn as delegate_tool
 from tools.registry import registry
 
 

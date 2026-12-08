@@ -1,13 +1,5 @@
 import type { ModelOptionProvider, ModelPricing, PlanUsage, PlanUsageGauge } from '@hermes/shared'
-import {
-  gaugeTitle,
-  hasTopTier,
-  PAYMENT_PAUSE_REASON,
-  planBlocks,
-  planLimit,
-  splitRecommended,
-  usageTag
-} from '@hermes/shared'
+import { gaugeTitle, PAYMENT_PAUSE_REASON, planBlocks, planLimit, splitRecommended, usageChip } from '@hermes/shared'
 import { fuzzyRank, modelSearchText } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
@@ -464,6 +456,7 @@ function ModelResults({
 
         const unavailable = new Set(provider.unavailable_models ?? [])
         const accountLimited = accountResetMs(provider) !== null
+        // Window plans: the base model every multiplier is against (named by the gateway).
 
         const renderModel = (model: string) => {
           const isCurrent = model === currentModel && catalogProviderMatches(provider, currentProvider)
@@ -527,7 +520,7 @@ function ModelResults({
                 </Badge>
               )}
               {provider.plan_usage?.kind === 'usage_window' ? (
-                <UsageLevelTag isCurrent={isCurrent} level={usageTag(provider, model)} />
+                <UsageLevelTag isCurrent={isCurrent} level={desktopUsageLevel(provider, model)} />
               ) : (
                 <ModelPrice isCurrent={isCurrent} price={price} />
               )}
@@ -559,7 +552,7 @@ function ModelResults({
             ) : (
               models.map(renderModel)
             )}
-            {hasTopTier(provider, models) && (
+            {models.some(model => desktopUsageLevel(provider, model) === 'top_tier') && (
               <div className="px-6 pb-2 pt-1 text-[length:var(--aino-text-caption)] leading-relaxed text-muted-foreground">
                 {copy.largeFootnote}
               </div>
@@ -747,6 +740,21 @@ function ModelSectionLabel({ children }: { children: string }) {
       {children}
     </div>
   )
+}
+
+/** The desktop presents free/large labels, never cost ratios. Older gateways
+ * can still explicitly flag a top-tier model. */
+export function desktopUsageLevel(provider: ModelOptionProvider, model: string): 'free' | 'top_tier' | null {
+  if (provider.plan_usage?.kind !== 'usage_window' || provider.plan_usage.subscription_model_ids?.includes(model)) {
+    return null
+  }
+
+  const legacy = (provider as ModelOptionProvider & { usage_levels?: Record<string, string> }).usage_levels?.[model]
+  return usageChip(provider, model)?.kind === 'free' || legacy === 'free'
+    ? 'free'
+    : legacy === 'top_tier'
+      ? 'top_tier'
+      : null
 }
 
 /** Window plans: Large (its own monthly limit) or Free (never runs out); other models carry no tag. */

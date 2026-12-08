@@ -109,6 +109,25 @@ test('versioned Windows ZIP keeps external updates without changing native relea
   assert.throws(() => buildStampPayload(baseStamp, env, 'darwin', { runtime }, { windowsZip: true }), /Windows ZIP/)
 })
 
+test('NSIS stamps select the Windows updater while commit builds remain external', () => {
+  const env = { HERMES_DESKTOP_VARIANT: 'bundled', HERMES_PAYLOAD_TAG: 'v1.2.3' }
+  const payload = { target: 'win32-x64', runtime }
+  const stamp = buildStampPayload(baseStamp, env, 'win32', payload, { windowsNsis: true })
+  assert.equal(stamp.windowsInstaller, 'nsis')
+  assert.equal(stamp.updateMechanism, 'electron-updater')
+  const commit = buildStampPayload(baseStamp, { HERMES_DESKTOP_VARIANT: 'bundled',
+    HERMES_BUILD_COMMIT: baseStamp.commit }, 'win32', payload, { windowsNsis: true })
+  assert.equal(commit.updateMechanism, 'external')
+  assert.equal(commit.windowsInstaller, 'nsis')
+  assert.equal(buildStampPayload(baseStamp, env, 'win32', payload).windowsInstaller, undefined)
+  for (const [badEnv, platform, target, options] of [
+    [env, 'darwin', 'win32-x64', {}], [env, 'win32', 'win32-arm64', {}],
+    [env, 'win32', undefined, {}], [{ ...env, HERMES_DESKTOP_VARIANT: 'store' }, 'win32', 'win32-x64', {}],
+    [env, 'win32', 'win32-x64', { windowsZip: true }],
+  ]) assert.throws(() => buildStampPayload(baseStamp, badEnv, platform, { target, runtime },
+    { windowsNsis: true, ...options }), /Windows NSIS/)
+})
+
 test('bundled stamp carries the builder contract and refuses an unstaged payload', () => {
   const env = { HERMES_DESKTOP_VARIANT: 'bundled' }
   assert.throws(() => buildStampPayload(baseStamp, env, 'darwin'), /payload/)
@@ -136,7 +155,7 @@ test('buildStampPayload keeps schemaVersion + provenance in the staged shape', (
 })
 
 test('commit builds retain exact provenance without entering an update channel', () => {
-  for (const platform of ['win32', 'darwin']) {
+  for (const platform of ['win32', 'darwin', 'linux']) {
     const env = { HERMES_DESKTOP_VARIANT: 'bundled', HERMES_BUILD_COMMIT: baseStamp.commit }
     const payload = buildStampPayload(baseStamp, env, platform, { runtime })
     assert.equal(payload.commit, baseStamp.commit)

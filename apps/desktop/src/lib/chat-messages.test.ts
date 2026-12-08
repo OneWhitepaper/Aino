@@ -616,9 +616,12 @@ describe('toChatMessages', () => {
     expect(chatMessageText(messages[2])).toBe('Your request was not processed.')
   })
 
-  it.each(['First paragraph.\n\nSecond paragraph.', ''])('restores an uncertain managed reply once: %j', partial => {
-    const error = 'The request outcome is unknown. Automatic retry is stopped.'
-    const surface = { code: 'managed_operation_unknown', layer: 'provider', retryable: false } as const
+  it.each([
+    ['managed_operation_unknown', 'The request outcome is unknown.', 'First paragraph.\n\nSecond paragraph.'],
+    ['managed_operation_unknown', 'The request outcome is unknown.', ''],
+    ['managed_image_service_error', 'The image service returned an error.', 'Results so far.']
+  ])('restores a terminal managed error and any partial reply exactly once: %s', (code, error, partial) => {
+    const surface = { code, layer: 'provider', retryable: false } as const
 
     const stored = toChatMessages([
       { role: 'user', content: 'Inspect the file', row_id: 1 },

@@ -17,6 +17,7 @@ import { $workspaceMode, $workspaceOwnerKey, setWorkspaceScope } from '@/compone
 import { registry } from '@/contrib/registry'
 import { I18nProvider } from '@/i18n'
 import { $hudActive } from '@/store/hud'
+import { $inboxAvailable, $inboxUnreadCount } from '@/store/inbox'
 import { $interfaceMode } from '@/store/interface-mode'
 import { $activeGatewayProfile, $newChatProfile } from '@/store/profile'
 import { $routeTiles, closeRouteTile } from '@/store/route-tiles'
@@ -65,6 +66,8 @@ function mount(path = '/') {
 
 beforeEach(() => {
   $activeGatewayProfile.set('default')
+  $inboxAvailable.set(false)
+  $inboxUnreadCount.set(0)
   $settingsScopeOverride.set(null)
   stubMenuDomApis()
   $workspaceIsPage.set(false)
@@ -241,4 +244,21 @@ it('returns from a full page before opening a visible plugin page split', async 
   expect($workspaceIsPage.get()).toBe(false)
   expect($routeTiles.get()).toEqual([{ path: '/test-board', dir: 'right' }])
   expect(isPaneVisible('route-tile:/test-board')).toBe(true)
+})
+
+
+it('shows Inbox in the activity rail only when the active backend supports it', () => {
+  mount()
+  expect(screen.queryByRole('button', { name: 'Inbox' })).toBeNull()
+
+  act(() => {
+    $inboxAvailable.set(true)
+    $inboxUnreadCount.set(2)
+  })
+  expect(screen.getByRole('status', { name: /2/ })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Inbox' }))
+  expect(screen.getByTestId('route').textContent).toBe('/inbox')
+
+  act(() => $inboxAvailable.set(false))
+  expect(screen.queryByRole('button', { name: 'Inbox' })).toBeNull()
 })

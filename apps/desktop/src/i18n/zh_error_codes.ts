@@ -8,6 +8,14 @@ export const zhErrorCodes: Partial<ThreadCopy['errorCodes']> = {
     title: '本次请求结果未确认',
     body: '未收到完整回复，聊天记录和已收到的内容均已保留。请求可能已经执行，Aino 未自动重发。请先检查已执行操作的结果，再决定是否重新发送。'
   },
+  managed_image_service_error: {
+    title: '生图服务返回错误',
+    body: '生图服务返回了错误，没有交付图片。聊天记录已保留，Aino 没有自动重发。如果不确定是否扣费，请先查看账户用量，再决定是否重新尝试。'
+  },
+  managed_image_delivery_error: {
+    title: '图片未能保存到本机',
+    body: '生图服务已返回图片数据，但 Aino 没能保存。请检查磁盘空间和存储权限。Aino 没有自动重新生图。'
+  },
   managed_billing_unavailable: {
     title: '套餐状态不可用',
     body: '请到“我的账户”查看订阅和到期情况。恢复后重新发送，或选择其他可用模型。'

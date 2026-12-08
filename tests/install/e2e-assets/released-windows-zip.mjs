@@ -28,16 +28,31 @@ const githubArtifacts = {
   arm64: { id: 13945078091, size: 1730269559, sha256: '0f51548ac47c3a1a1552f0ba4418dd0e53bd3113a970c2276779a401c4098343' },
 }
 
+class GithubArtifactUnavailable extends Error {}
+
+function checkGithubArtifactResponse(code, stderr) {
+  if (Number.isInteger(code) && code !== 0 && /^gh: [^\r\n]* \(HTTP (404|410)\)\r?$/m.test(stderr || '')) {
+    throw new GithubArtifactUnavailable('Historical GitHub artifact returned HTTP 404/410')
+  }
+}
+
 async function downloadGithubArtifact(wrapper, arch, destination) {
   if (!process.env.GH_TOKEN) throw new Error('Private release staging requires the workflow GH_TOKEN')
   const api = async route => JSON.parse((await run('gh', ['api', '--hostname', 'github.com', `repos/${githubRepository}/${route}`],
     { windowsHide: true, timeout: 30_000, maxBuffer: 1024 * 1024 })).stdout)
-  const [metadata, build] = await Promise.all([api(`actions/artifacts/${wrapper.id}`), api(`actions/runs/${githubRun}`)])
+  const metadata = await api(`actions/artifacts/${wrapper.id}`).catch(error => {
+    checkGithubArtifactResponse(error.code, error.stderr)
+    throw error
+  })
   const name = `aino-unverified-windows-${arch}-${commit}`
-  if (metadata.id !== wrapper.id || metadata.name !== name || metadata.expired !== false
+  if (metadata.id !== wrapper.id || metadata.name !== name || typeof metadata.expired !== 'boolean'
       || metadata.size_in_bytes !== wrapper.size || metadata.digest !== `sha256:${wrapper.sha256}`
-      || metadata.workflow_run?.id !== githubRun || metadata.workflow_run?.head_sha !== commit
-      || build.id !== githubRun || build.head_sha !== commit || build.status !== 'completed') {
+      || metadata.workflow_run?.id !== githubRun || metadata.workflow_run?.head_sha !== commit) {
+    throw new Error('Historical GitHub artifact metadata differs from its fixed source and byte pins')
+  }
+  if (metadata.expired) throw new GithubArtifactUnavailable('Historical GitHub artifact metadata reports expired')
+  const build = await api(`actions/runs/${githubRun}`)
+  if (build.id !== githubRun || build.head_sha !== commit || build.status !== 'completed') {
     throw new Error('Historical GitHub artifact metadata differs from its fixed source and byte pins')
   }
   console.log(`[released-zip] ${new Date().toISOString()} GitHub artifact metadata verified: ${githubRepository} run ${githubRun}, artifact ${wrapper.id}`)
@@ -62,7 +77,10 @@ async function downloadGithubArtifact(wrapper, arch, destination) {
     } }), createWriteStream(temporary, { flags: 'wx' }))
     const code = await closed
     if (launchError) throw launchError
-    if (code !== 0) throw new Error(`GitHub artifact download failed (${code}): ${stderr.replace(/https?:\/\/[^\s"]+/g, value => value.split('?')[0]).trim()}`)
+    if (code !== 0) {
+      checkGithubArtifactResponse(code, stderr)
+      throw new Error(`GitHub artifact download failed (${code}): ${stderr.replace(/https?:\/\/[^\s"]+/g, value => value.split('?')[0]).trim()}`)
+    }
     if (received !== wrapper.size || digest.digest('hex') !== wrapper.sha256) throw new Error('GitHub artifact size or SHA-256 mismatch')
     await rename(temporary, destination)
     return { repository: githubRepository, runId: githubRun, sourceCommit: commit, id: wrapper.id, name, ...wrapper }
@@ -109,15 +127,27 @@ export async function stageReleasedWindowsZip({ arch, out, python }) {
   if (!path.isAbsolute(out) || !python) throw new Error('An absolute --out and explicit --python are required')
   await mkdir(out, { recursive: true })
   if ((await readdir(out)).length) throw new Error('Released Windows ZIP output directory must be empty')
-  const wrapper = process.env.AINO_PRIVATE_CANDIDATE === 'true' ? githubArtifacts[arch] : undefined
-  const artifact = { ...artifacts[arch], url: wrapper
+  let wrapper = process.env.AINO_PRIVATE_CANDIDATE === 'true' ? githubArtifacts[arch] : undefined
+  const publicUrl = `https://petoi.cn/releases/tag/${release}/AinoBundled-0.1.5-win-${arch}.zip`
+  let artifact = { ...artifacts[arch], url: wrapper
     ? `https://api.github.com/repos/${githubRepository}/actions/artifacts/${wrapper.id}/zip`
-    : `https://petoi.cn/releases/tag/${release}/AinoBundled-0.1.5-win-${arch}.zip` }
+    : publicUrl }
   const archive = path.join(out, 'release.zip')
   try {
     const downloadSpace = await pythonHelper(python, ['space', out, String((wrapper?.size || 0) + artifact.size + reserve)])
     console.log(`[released-zip] ${new Date().toISOString()} download starting: ${release} ${arch}, ${artifact.size} bytes`)
-    const githubArtifact = wrapper ? await downloadGithubArtifact(wrapper, arch, archive) : await downloadArtifact(artifact, archive)
+    let githubArtifact
+    if (wrapper) {
+      try {
+        githubArtifact = await downloadGithubArtifact(wrapper, arch, archive)
+      } catch (error) {
+        if (!(error instanceof GithubArtifactUnavailable)) throw error
+        console.warn(`[released-zip] ${error.message}; using the digest-pinned official ${release} ${arch} ZIP`)
+        wrapper = undefined
+        artifact = { ...artifacts[arch], url: publicUrl }
+      }
+    }
+    if (!wrapper) await downloadArtifact(artifact, archive)
     console.log(`[released-zip] ${new Date().toISOString()} download complete; SHA-256 verified`)
     console.log(`[released-zip] ${new Date().toISOString()} extraction and provenance checks starting`)
     const extracted = await extractReleasedWindowsZip({ archive, ...artifact, wrapper, out: path.join(out, 'extracted'), arch, python })

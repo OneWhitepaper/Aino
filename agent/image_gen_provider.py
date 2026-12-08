@@ -13,6 +13,7 @@ provider`` + ``error, error_type`` on failure).
 from __future__ import annotations
 
 import abc
+import base64
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -89,7 +90,10 @@ _GENERATED_IMAGE_KIND = f"{provider_media.GENERATED_SUBDIR}/images"
 
 def save_b64_image(b64_data: str, *, prefix: str = "image", extension: str = "png") -> Path:
     """Decode base64 image data into ``$HERMES_HOME/cache/generated/images/``; return the path."""
-    return provider_media.save_b64(_GENERATED_IMAGE_KIND, b64_data, prefix=prefix, extension=extension)
+    raw = base64.b64decode(b64_data, validate=True)
+    if not raw:
+        raise ValueError("Image response contains no bytes")
+    return provider_media.save_bytes(_GENERATED_IMAGE_KIND, raw, prefix=prefix, extension=extension)
 
 
 _URL_IMAGE_CONTENT_TYPES = {

@@ -459,6 +459,22 @@ describe('failed-turn-aware ordinal space', () => {
     expect(reload?.truncateMessageId).toBeUndefined()
   })
 
+  it('does not regenerate a paid terminal operation from any segment of the same turn', () => {
+    const messages: ChatMessage[] = [
+      user('u0', 11),
+      assistant('a0', 12),
+      {
+        ...failedAssistant('a1'),
+        errorSurface: { layer: 'provider', code: 'managed_image_service_error', retryable: false }
+      },
+      user('u2', 15),
+      assistant('a2', 16)
+    ]
+    expect(planReload(messages, 'a0')).toBeNull()
+    expect(planReload(messages, 'a1')).toBeNull()
+    expect(planReload(messages, 'a2')?.userIndex).toBe(3)
+  })
+
   it('planRestore degrades a failed turn to a plain resubmit', () => {
     const messages: ChatMessage[] = [user('u0', 11), assistant('a0', 12), user('u1', undefined), failedAssistant('a1')]
 

@@ -33,7 +33,7 @@ interface SubscriptionOverlayProps {
 }
 
 /**
- * The /subscription modal — an in-terminal plan-change flow (V3). A small state
+ * The /billing upgrade modal — an in-terminal plan-change flow (V3). A small state
  * machine: overview → picker → confirm → result, with a stepup screen spliced in
  * when a mutation needs remote spending. Downgrades / cancellations / resume are
  * chargeless; an upgrade charges the card on the subscription, and an SCA/decline
@@ -43,7 +43,7 @@ interface SubscriptionOverlayProps {
 export function SubscriptionOverlay({ onClose, onPatch, overlay, t }: SubscriptionOverlayProps) {
   const { screen, state: s } = overlay
 
-  // Teams have no personal subscription — dead-end to /topup, no picker.
+  // Teams have no personal subscription — dead-end to /billing topup, no picker.
   if (s.context === 'team') {
     return (
       <Box borderColor={t.color.accent} borderStyle="round" flexDirection="column" paddingX={1}>

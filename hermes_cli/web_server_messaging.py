@@ -187,6 +187,8 @@ def _plugin_card_fields(plugin_entry: Any) -> dict[str, Any]:
 def _build_catalog_entry(platform_id: str, plugin_entry: Any | None = None,
                          env_table: dict[str, dict[str, Any]] = OPTIONAL_ENV_VARS) -> dict[str, Any]:
     """One card. ``env_info`` carries each field's declaration from ``env_table`` (labels, secrecy)."""
+    from hermes_cli.messaging_qr.resolution import onboarding_callbacks
+
     override = _PLATFORM_OVERRIDES.get(platform_id) or (
         _plugin_card_fields(plugin_entry) if plugin_entry is not None else {})
     if "required_env" in override:
@@ -204,8 +206,7 @@ def _build_catalog_entry(platform_id: str, plugin_entry: Any | None = None,
         "env_vars": env_vars,
         "env_info": {key: env_table[key] for key in env_vars if key in env_table},
         "required_env": required_env,
-        "onboarding": bool(plugin_entry is not None and all((plugin_entry.onboarding_start,
-                            plugin_entry.onboarding_poll, plugin_entry.onboarding_apply))),
+        "onboarding": onboarding_callbacks(plugin_entry) is not None,
     }
 
 
@@ -231,6 +232,7 @@ class _WhatsAppOnboardingSession:
     starting_process: bool = False
     session_reserved: bool = False
     expiry_timer: threading.Timer | None = None
+    web_version: str = ""  # whatsapp.web_version, validated by the start route before the worker launches
 
 
 _whatsapp_onboarding_sessions: dict[str, _WhatsAppOnboardingSession] = {}

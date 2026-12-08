@@ -249,7 +249,7 @@ class HostedRoomService:
             task_activity=self._set_task_activity,
             retire_task_progress=forget_task_progress,
             remote_member=self._member_is_peer, confirm_deferred_stop=self._stop_deferred_peer,
-            maintain=self.retry_owed_revokes,
+            maintain=self._maintain,
             poll_interval_seconds=_HOSTED_ROOM_IDLE_FALLBACK_SECONDS,
             active_poll_interval_seconds=_HOSTED_ROOM_ACTIVE_POLL_SECONDS,
             turn_timeout_seconds=_hosted_room_turn_timeout_seconds())
@@ -324,7 +324,7 @@ class HostedRoomService:
         return gateway_id, epoch
 
     def _turn_lock(self, profile: str) -> contextlib.AbstractContextManager[Path]:
-        from tools.bot_relay import acquire_turn_lock
+        from bots.relay import acquire_turn_lock
         return acquire_turn_lock(self.root, profile)
 
     def start(self) -> None:
@@ -490,6 +490,12 @@ class HostedRoomService:
                 room.get("authority_gateway_id")) != hosted_rooms.local_authority_gateway_id():
             return None
         return room
+
+    def _maintain(self) -> bool:
+        """The runtime's per-cycle maintenance: True while revokes may still be owed, so their retries
+        keep the base poll cadence on a profile whose last room just went."""
+        self.retry_owed_revokes()
+        return self._may_owe_revokes
 
     def retry_owed_revokes(self) -> int:
         """Pay one due owed grant revoke per worker cycle, with backoff timed from when the attempt

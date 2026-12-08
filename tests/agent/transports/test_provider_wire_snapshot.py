@@ -168,8 +168,8 @@ def _agent(provider: str, model: str, base_url: str, **agent_kwargs: Any):
             lambda: "sk-test-0000000000", "wire-user", "wire-snapshot", model, base_url,
             "chat_completions", False,
         )
-    with patch("model_tools.get_tool_definitions", return_value=TOOLS), \
-         patch("model_tools.check_toolset_requirements", return_value={}), \
+    with patch("tools.schemas.get_tool_definitions", return_value=TOOLS), \
+         patch("tools.schemas.check_toolset_requirements", return_value={}), \
          patch("agent.process_bootstrap.OpenAI"):
         agent = AIAgent(provider=provider, model=model, base_url=base_url, api_key=api_key,
                         quiet_mode=True, skip_context_files=True, skip_memory=True, session_id="wire-snapshot",

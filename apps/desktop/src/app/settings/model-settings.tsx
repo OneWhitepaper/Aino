@@ -635,7 +635,7 @@ export function ModelSettings({
       const model = result.model || selectedModel
       setMainModel({ provider, model })
 
-      if (result.notice) {
+      if ('notice' in result && typeof result.notice === 'string' && result.notice) {
         showLargeModelNotice(result.notice)
       }
 

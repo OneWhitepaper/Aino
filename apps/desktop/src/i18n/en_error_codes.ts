@@ -8,6 +8,14 @@ export const enErrorCodes: ThreadCopy['errorCodes'] = {
     title: 'Request outcome unconfirmed',
     body: 'The complete response was not received. Your conversation and any partial reply are saved. The request may have executed, so Aino has not automatically resent it. Check any completed actions before deciding whether to send again.'
   },
+  managed_image_service_error: {
+    title: 'Image service returned an error',
+    body: 'The image service returned an error instead of an image. Your chat is saved. Aino did not resend the request; check usage before trying again if you are unsure whether it was billed.'
+  },
+  managed_image_delivery_error: {
+    title: 'Could not save the image locally',
+    body: 'The image service returned image data, but Aino could not save it. Check available disk space and storage permissions. Aino did not request another image.'
+  },
   managed_billing_unavailable: {
     title: 'Plan status unavailable',
     body: 'Check your subscription and expiry in My Account. Once access is restored, send your message again, or choose an available model.'
@@ -192,6 +200,6 @@ export const enErrorCodes: ThreadCopy['errorCodes'] = {
   },
   usage_window: {
     title: 'Included usage used up',
-    body: "Your plan's included usage is used up until it resets. Add credits in /topup to keep going."
+    body: "Your plan's included usage is used up until it resets. Add credits in /billing topup to keep going."
   }
 }

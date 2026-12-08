@@ -28,6 +28,16 @@ it('explains an unconfirmed managed request without suggesting it can safely be 
   expect(errorCardSeverity(surface)).toBe('degraded')
 })
 
+it.each([
+  ['managed_image_service_error', '生图服务返回错误'],
+  ['managed_image_delivery_error', '图片未能保存到本机']
+])('explains %s without offering to replay the turn', (code, title) => {
+  const surface = { layer: 'provider', code, retryable: false } as const
+  expect(errorCardText(TRANSLATIONS.zh.assistant.thread, surface).title).toBe(title)
+  expect(errorCardActions(surface)).toEqual({ primary: null })
+  expect(errorRecoveryPlan(surface)).toMatchObject({ retry: false, switchProvider: false, diagnostics: true })
+})
+
 describe('parseErrorSurface', () => {
   it('accepts a valid descriptor', () => {
     expect(parseErrorSurface({ layer: 'streaming', code: 'stream_drop', retryable: true })).toEqual({
@@ -282,7 +292,7 @@ describe('usage-window refusal', () => {
   })
 
   it('shows the stop-line sentence, not the out-of-credits copy', () => {
-    const message = "You've hit your daily limit · resets 15:56 · turn on Keep going in /topup"
+    const message = "You've hit your daily limit · resets 15:56 · turn on Keep going in /billing topup"
     const surface = parseErrorSurface({ code: 'usage_window', layer: 'billing', message, retryable: false })!
     const { body, title } = errorCardText(en.assistant.thread, surface)
     expect(title).toBe(en.assistant.thread.errorCodes.usage_window.title)

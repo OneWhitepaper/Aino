@@ -1,5 +1,6 @@
 import path from 'node:path'
 
+import { isCuaDriverBundlePath } from './cua-driver-bundle.mjs'
 import { createMacSignCache, identityTeam, looseMachOFiles } from './mac-sign-cache.mjs'
 import { rehashPayloadDigests } from './payload-digests.mjs'
 
@@ -20,13 +21,15 @@ export function createMacSigner(policy, { env = process.env, makeCache = createM
   return async (opts, packager) => {
     const target = opts.platform === 'mas' ? (opts.type === 'development' ? 'mas-dev' : 'mas') : 'mac'
     const optionsForFile = await packager.helper.getOptionsForFile(opts.app, target, policy)
+    const payload = path.join(opts.app, 'Contents', 'Resources', 'agent-payload')
     const inheritedIgnore = opts.ignore
     /** @param {string} file */
-    const ignored = file => (typeof inheritedIgnore === 'function' && inheritedIgnore(file)) || policy.ignore(file)
+    const ignored = file => isCuaDriverBundlePath(payload, file) ||
+      (typeof inheritedIgnore === 'function' && inheritedIgnore(file)) || policy.ignore(file)
     // Release builds (HERMES_MAC_SIGNATURE_CACHE) sign loose payload binaries through
     // the signature cache with the arguments osx-sign would use (inherited
     // entitlements, hardened runtime, secure timestamp); osx-sign then skips them
-    // and still seals every bundle and the app.
+    // and still seals Aino and its other signable bundles.
     const identity = opts.identity
     const enabled = target === 'mac' && env.HERMES_MAC_SIGNATURE_CACHE && identity &&
       policy.entitlementsInherit && policy.hardenedRuntime
@@ -52,7 +55,7 @@ export function createMacSigner(policy, { env = process.env, makeCache = createM
       batchCodesignCalls: false,
       optionsForFile: file => {
         if (file === opts.app) {
-          rehashPayloadDigests(path.join(opts.app, 'Contents', 'Resources', 'agent-payload'))
+          rehashPayloadDigests(payload)
         }
         return optionsForFile(file)
       }

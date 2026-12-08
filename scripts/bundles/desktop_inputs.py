@@ -45,6 +45,8 @@ def build_environment(prepared: PreparedDesktop, variant: str, inherited: Mappin
 def identity_environment(request: BuildRequest, variant: str, inherited: Mapping[str, str]) -> dict[str, str]:
     """One build-only bridge shared by dependency workers, stamp and packagers."""
     request.validate_channel()
+    if request.windows_nsis and variant != "bundled":
+        raise ValueError("Windows NSIS requires the bundled variant")
     if request.channel_request is not None and variant != "bundled":
         raise ValueError("channel builds currently support only the bundled variant")
     env = dict(inherited)
@@ -59,6 +61,10 @@ def identity_environment(request: BuildRequest, variant: str, inherited: Mapping
     env.pop("BUILD_NUMBER", None)
     env.pop("GITHUB_HEAD_REF", None)
     env.pop("_HERMES_CHANNEL_REQUEST_JSON", None)
+    # The unsigned ZIP must not embed or require an MSIX update descriptor.
+    env.pop("_HERMES_WINDOWS_ZIP", None)
+    if request.windows_zip:
+        env["_HERMES_WINDOWS_ZIP"] = "1"
     if request.channel_request is not None:
         env["_HERMES_CHANNEL_REQUEST_JSON"] = json.dumps(request.channel_request, sort_keys=True)
         env["GITHUB_REPOSITORY"] = request.channel_request["repository"]
@@ -105,6 +111,8 @@ def select_variant(prepared: PreparedDesktop, variant: str | None) -> str:
 
     request = prepared.request
     variant = variant or request.variant
+    if request.windows_nsis and variant != "bundled":
+        raise ValueError("Windows NSIS requires the prepared bundled variant")
     if variant != request.variant and not (
         {variant, request.variant} == {"bundled", "store"} and request.tag
         and channel_for_tag(request.tag) in ("stable", "canary")

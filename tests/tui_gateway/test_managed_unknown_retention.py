@@ -9,7 +9,7 @@ from agent.conversation_loop import _close_durable_failed_turn
 from agent.managed_inference_errors import ManagedOperationUnknown, managed_failure_result
 from hermes_state import SessionDB
 from run_agent import AIAgent
-from tools.bot_failure_reasons import RETRY_NONE, result_retry_action
+from bots.failure_reasons import RETRY_NONE, result_retry_action
 from tui_gateway import server
 from tui_gateway.turn_marker import read_turn_marker, record_turn_start
 

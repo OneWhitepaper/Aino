@@ -98,7 +98,7 @@ def _load_image_bytes(ref: str) -> tuple[bytes, str]:
     ref = ref.strip()
     lower = ref.lower()
     if lower.startswith(("http://", "https://")):
-        from tools.url_safety import create_ssrf_safe_client, is_safe_url
+        from utils.url_safety import create_ssrf_safe_client, is_safe_url
 
         if not is_safe_url(ref):
             raise ValueError(f"Image reference URL failed the SSRF safety check: {ref}")
@@ -257,7 +257,7 @@ class OpenAIImageGenProvider(StaticImageGenProvider):
         # Recorded before extraction/save: the tokens are billed whether or not an image came back.
         record_token_usage(getattr(response, "usage", None), model=meta["api_model"], provider=self.provider_id)
         data = getattr(response, "data", None) or []
-        if not data:
+        if not isinstance(data, list) or not data:
             return fail(f"{self.label} returned no image data", "empty_response")
         first = data[0]
         image_ref, err = materialize_image(

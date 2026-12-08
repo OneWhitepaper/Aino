@@ -749,8 +749,9 @@ def _project_for_display(messages: list, *, home=None, inline_images: bool = Tru
     every retry (``refusing truncation without fallback``). Hide them the same way the
     Desktop collapses other display-only rows; typed notices stay for the timeline.
     """
-    from session_rules.turns import project_compaction_message_for_display
-    from session_rules.turns import is_compaction_summary_message, withheld_prompt_text
+    from session_rules.turns import (
+        is_compaction_summary_message, project_compaction_message_for_display, withheld_prompt_text,
+    )
     from agent.conversation_compression import _extract_steer_text_from_message
     from agent.history_commentary import project_history_commentary
     from agent.prompt_builder import STEER_DISPLAY_KIND
@@ -961,8 +962,7 @@ async def delete_session_endpoint(session_id: str, request: Request, profile: Op
     # (secret-bearing ``session_<id>.json`` snapshots, ``request_dump_<id>_*.json``) as the CLI
     # delete path does (#60207). Idempotent, so an exact retry of the receipt repeats it safely.
     sessions_dir = _session_files_dir(profile)
-    for sid in result.get('deleted_ids') or ():
-        await asyncio.to_thread(remove_session_files, sessions_dir, str(sid))
+    await asyncio.to_thread(remove_session_files, sessions_dir, [str(sid) for sid in result.get('deleted_ids') or ()])
     return result
 
 

@@ -20,6 +20,7 @@
   },
   "include": [
     "electron",
+    "electron/updater/nsis-trust.json",
     "shared",
     "brand.json",
     "package.json",

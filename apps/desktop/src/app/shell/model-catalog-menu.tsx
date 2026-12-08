@@ -1,13 +1,5 @@
 import type { ModelOptionProvider, ModelOptionsResult, ModelPricing } from '@hermes/shared'
-import {
-  DEFAULT_REASONING_EFFORT,
-  modelSearchText,
-  planBlocks,
-  sectionAt,
-  splitRecommended,
-  usageLevel,
-  usageTag
-} from '@hermes/shared'
+import { DEFAULT_REASONING_EFFORT, modelSearchText, planBlocks, sectionAt, splitRecommended } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -25,7 +17,7 @@ import {
 
 import { getApiRequestConnection } from '@/api/client'
 import { CodeModelStatus } from '@/components/code-model-status'
-import { PlanLimitLine, UsageLevelTag } from '@/components/model-picker'
+import { desktopUsageLevel, PlanLimitLine, UsageLevelTag } from '@/components/model-picker'
 import { PlatformModelList, type PlatformModelListProps } from '@/components/platform-model-list'
 import { ProviderStatusChip } from '@/components/provider-status-chip'
 import { Badge } from '@/components/ui/badge'
@@ -181,12 +173,16 @@ export interface ModelMenuController {
    *  need to batch it. Values are already capability-gated by the menu. */
   applyPreset: (
     preset: { effort?: string; fast?: boolean; serviceTier?: string },
-    row: { model: string; provider: string }
+    row: { model: string; provider: string },
+    pickToken?: number
   ) => void
+  /** Allocate an ownership token for a model pick so its trailing applyPreset
+   *  can verify no newer pick started on the same surface while it was in flight. */
+  beginSelect?: () => number
   current: ModelChoice
   presetFor: (provider: string, model: string) => { effort?: string; fast?: boolean; serviceTier?: string }
   /** Commit a model row. Return false to abort (a failed session switch). */
-  select: (model: string, provider: string) => Promise<boolean | void> | void
+  select: (model: string, provider: string, pickToken?: number) => Promise<boolean | void> | void
   /** Live owner check before any post-selection preset or dismissal effects. */
   selectionIsCurrent?: () => boolean
   /** Edit ONE option on a row. `isActive` says whether it's the current model. */
@@ -553,8 +549,12 @@ export function ModelCatalogMenu({
           ? family.fastId!
           : family.id
 
+      const pickToken = reselectCurrent ? undefined : controller.beginSelect?.()
+
       if (
-        (await controller.select(targetId, provider.slug)) === false ||
+        (await (pickToken === undefined
+          ? controller.select(targetId, provider.slug)
+          : controller.select(targetId, provider.slug, pickToken))) === false ||
         openInstance !== readOpenInstance() ||
         epoch !== selectionEpoch.current ||
         controller.selectionIsCurrent?.() === false
@@ -569,7 +569,8 @@ export function ModelCatalogMenu({
             effort: (caps?.reasoning ?? true) ? (preset.effort ?? defaultEffort) : undefined,
             ...(controller.allowSpeed !== false ? { serviceTier: tier, fast: tier !== 'normal' } : {})
           },
-          { model: family.id, provider: provider.slug }
+          { model: family.id, provider: provider.slug },
+          pickToken
         )
       }
 
@@ -1322,7 +1323,7 @@ function rowSpeedSetting(
  *  model, plus the hover-revealed options submenu. Shared by the Favorites
  *  section and the provider groups, so the two can never paint a model
  *  differently. */
-// health: allow CC -- usage-window plans: the Large/Free tag replaces the price on tagged rows; this row was over target on main
+// health: allow CC -- usage-window plans: the Large/Free tag replaces the price on window rows; this row was over target on main
 function ModelFamilyRow({
   disabled,
   controller,
@@ -1367,8 +1368,8 @@ function ModelFamilyRow({
   // fronts the base, so fall back to it when only the fast variant is unpriced.
   const pricing = provider.pricing?.[family.id] ?? (family.fastId ? provider.pricing?.[family.fastId] : undefined)
 
-  // Window plans: no price (the plan covers it); the tag shows only for Large / Free.
-  const rowLevel = usageLevel(provider, family.id)
+  // Window plans: no price (the plan covers it); the gateway's multiplier or Free instead.
+  const rowLevel = desktopUsageLevel(provider, family.id)
 
   // Managed local model loading into memory right now: real load percent,
   // keyed by exact model id (remote providers never collide with GGUF stems).
@@ -1523,7 +1524,7 @@ function ModelFamilyRow({
           </span>
         ) : null}
         {showPricing && pricing && !rowLevel ? <ModelPrice pricing={pricing} /> : null}
-        {rowLevel ? <UsageLevelTag level={usageTag(provider, family.id)} /> : null}
+        {rowLevel ? <UsageLevelTag level={rowLevel} /> : null}
         {!previewContext &&
           settings.map(setting => (
             <ModelChip key={setting} setting>
@@ -1820,6 +1821,8 @@ function recommendedFirst(provider: ModelOptionProvider, families: ModelFamily[]
 
   return [...split.recommended, ...split.other].flatMap(id => byId.get(id) ?? [])
 }
+
+// Window plans: the `1× = <base model> price` line when any family in the group shows a multiplier.
 
 // Window plans, no query: "Recommended" above the first of the plan's featured families and
 // "Other models" above the first family after them. The backend already lists the picks first.

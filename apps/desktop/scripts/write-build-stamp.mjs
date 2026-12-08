@@ -156,7 +156,9 @@ export function writeDesktopStamp(outDir, built) {
 }
 
 function main() {
-  const { values } = parseArgs({ options: { 'windows-zip': { type: 'boolean', default: false } } })
+  const { values } = parseArgs({ options: {
+    'windows-zip': { type: 'boolean', default: false }, 'windows-nsis': { type: 'boolean', default: false },
+  } })
   const stamp = resolveStamp()
   if (!stamp || !stamp.commit) {
     // Should not happen — fromFallback() always provides a commit.
@@ -195,7 +197,9 @@ function main() {
   const payload = bundled
     ? stageDesktopLaunchers(join(OUT_DIR, 'agent-payload'))
     : null
-  const built = buildStampPayload(stamp, process.env, process.platform, payload, { windowsZip: values['windows-zip'] })
+  const built = buildStampPayload(stamp, process.env, process.platform, payload, {
+    windowsZip: values['windows-zip'], windowsNsis: values['windows-nsis'],
+  })
   writeDesktopStamp(OUT_DIR, built)
   console.log(
     "[write-build-stamp] wrote " +
@@ -211,9 +215,13 @@ function main() {
 /** One artifact schema for source, bundled and Light builds.
  * The PM bundle builder supplies launch paths only for bundled artifacts.
  */
-export function buildStampPayload(stamp, env = process.env, platform = process.platform, payload = null, { windowsZip = false } = {}) {
+export function buildStampPayload(stamp, env = process.env, platform = process.platform, payload = null, { windowsZip = false, windowsNsis = false } = {}) {
   const variant = (env.HERMES_DESKTOP_VARIANT || "").trim()
   const channelBuild = channelBuildRequest(env)
+  if (windowsNsis && (platform !== 'win32' || payload?.target !== 'win32-x64'
+      || variant !== 'bundled' || windowsZip || channelBuild)) {
+    throw new Error('Windows NSIS requires bundled win32-x64 without ZIP, Store or channel packaging')
+  }
   if (windowsZip && (platform !== 'win32' || variant !== 'bundled' || channelBuild)) {
     throw new Error('Windows ZIP requires bundled Windows without a native update channel')
   }
@@ -263,11 +271,11 @@ export function buildStampPayload(stamp, env = process.env, platform = process.p
     '': 'self',
     bootstrap: 'self',
     store: 'microsoft-store',
-    bundled: { win32: 'app-installer', darwin: 'electron-updater' }[platform] || 'external',
+    bundled: { win32: 'app-installer', darwin: 'electron-updater', linux: 'electron-updater' }[platform] || 'external',
     light: platform === 'darwin' ? 'electron-updater' : 'external'
   }[variant]
   if (!updateMechanism) throw new Error(`Unknown desktop variant: ${variant}`)
-  if (channelBuild && updateMechanism === 'external') throw new Error('Channel builds require a supported native update owner')
+  if (channelBuild && (updateMechanism === 'external' || platform === 'linux')) throw new Error('Channel builds require a supported native update owner')
   const bundled = variant === 'bundled' || variant === 'store'
   if (bundled && !payload?.runtime?.commands?.hermes) {
     throw new Error('PM payload has no completed launch contract; stage the bundle before packaging')
@@ -277,7 +285,8 @@ export function buildStampPayload(stamp, env = process.env, platform = process.p
     payload: variant === "store" ? "bundled" : variant || "bootstrap",
     distribution: "desktop-app",
 
-    updateMechanism: commitBuild || windowsZip ? 'external' : updateMechanism,
+    updateMechanism: commitBuild || windowsZip ? 'external' : windowsNsis ? 'electron-updater' : updateMechanism,
+    ...(windowsNsis ? { windowsInstaller: 'nsis' } : {}),
     tag: channelBuild?.receiverCandidate ? channelBuild.releaseTag : env.HERMES_PAYLOAD_TAG || null,
     ...(bundleEnv ? { bundleEnv } : {}),
     ...(bundled ? { runtime: payload.runtime } : {})

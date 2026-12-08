@@ -158,6 +158,14 @@ async def _resume_transcript(authority, ref, snapshot, history, omit):
     return {'messages': [], 'messages_omitted': True, 'message_count': count, 'todo_state': todo_state}
 
 
+_TEARDOWNS: set = set()  # running connection teardowns; one whose caller was cancelled has no other owner
+
+
+def _log_abandoned_teardown(task):
+    if not task.cancelled() and task.exception() is not None:
+        logging.getLogger(__name__).error('connection teardown failed', exc_info=task.exception())
+
+
 class AuthorityConnection:
     def __init__(self, authority, transport, identity, *, operator=False):
         self.authority = authority
@@ -330,6 +338,8 @@ class AuthorityConnection:
         handlers.update(onboarding_handlers(self))
         from gateway.session_stored_reads import handlers as stored_read_handlers
         handlers.update(stored_read_handlers(self))
+        from gateway.session_inbox import handlers as inbox_handlers
+        handlers.update(inbox_handlers(self))
         return handlers
 
     async def dispatch(self, request):
@@ -871,6 +881,8 @@ class AuthorityConnection:
             return {'voice_stopped': True}
         request = self.submission(ref, params)
         self.authority.authorize(self.actor, ref, 'session:submit')
+        from gateway.session_inbox import continue_if_inbox
+        await continue_if_inbox(self, ref)
         from gateway.session_platform_model import binding_key, selection_for_policy, managed_state
         from gateway.session_policy import policy_for_source
         from tui_gateway.managed_model_runtime import get_registry
@@ -1004,8 +1016,8 @@ class AuthorityConnection:
         receipt = await self.authority.receipt(self.actor, ref, admission_id)
         # A transferred steer also reads started (as its receiving claim): only its own claim is stopped here;
         # the transfer is refused below and settles with that claim.
-        if receipt.status == 'started' and authority_persistence(self.authority).admissions.get(
-                admission_id=admission_id).status == 'started':
+        if receipt.status == 'started' and (await asyncio.to_thread(
+                authority_persistence(self.authority).admissions.get, admission_id=admission_id)).status == 'started':
             # Stopped in this RPC: an editor that exits right after its cancel never sends a follow-up
             # interrupt. A stale generation means the turn already settled.
             try:
@@ -1070,24 +1082,48 @@ class AuthorityConnection:
     async def close(self):
         from tui_gateway.managed_model_runtime import get_registry
         get_registry().disconnect(self.transport)
-        for sibling in self._siblings.values():
-            await sibling.close()
-        self._siblings.clear()
         from gateway.session_llm_oneshot import forget
-        forget(self)  # nobody is left to read its one-shot replies
-        # Deletion may already have evicted a subscribed session; its membership died
-        # with it, and one retired ID must not leave the others (or the transport) attached.
-        # A sibling's teardown runs under the primary socket's scope: detach as this owner, as dispatch does.
-        from gateway.session_authorities import owner_scope
-        with owner_scope(self.authority):
-            for session_id, subscription in list(self.subscriptions.items()):
-                live = self.authority.sessions.get(session_id)
-                if live is not None and subscription in live.subscribers:
-                    await self.authority.detach(self.actor, subscription, orphaned=True)
-            # Kept in the background by this client: losing it orphans them too, unless another viewer holds one.
-            from gateway.session_viewer_close import arm_detached_orphan_close
-            for session_id in self.handed_back:
-                await arm_detached_orphan_close(self.authority, session_id)
+        forget(self)  # nobody is left to read its one-shot replies: cancel them before any await
+        if not (self._siblings or self.subscriptions or self.handed_back):
+            self._release()  # nothing to detach: no await, so a cancel cannot land here
+            return
+        # Detach awaits a worker (owner-scope preparation); a caller cancelled there must not leave
+        # live sessions holding this subscriber, so the teardown keeps going as its own task.
+        teardown = asyncio.ensure_future(self._teardown())
+        _TEARDOWNS.add(teardown)
+        teardown.add_done_callback(_TEARDOWNS.discard)
+        try:
+            await asyncio.shield(teardown)
+        except asyncio.CancelledError:
+            teardown.add_done_callback(_log_abandoned_teardown)
+            raise
+
+    async def _teardown(self):
+        try:
+            for sibling in list(self._siblings.values()):
+                try:
+                    await sibling.close()
+                except Exception:  # one sibling must not keep the others (or this socket) attached
+                    logging.getLogger(__name__).warning('sibling connection teardown failed', exc_info=True)
+            self._siblings.clear()
+            # Deletion may already have evicted a subscribed session; its membership died
+            # with it, and one retired ID must not leave the others (or the transport) attached.
+            # A sibling's teardown runs under the primary socket's scope: detach as this owner, as dispatch does.
+            if self.subscriptions or self.handed_back:
+                from gateway.session_authorities import async_owner_scope
+                async with async_owner_scope(self.authority):
+                    for session_id, subscription in list(self.subscriptions.items()):
+                        live = self.authority.sessions.get(session_id)
+                        if live is not None and subscription in live.subscribers:
+                            await self.authority.detach(self.actor, subscription, orphaned=True)
+                    # Kept in the background by this client: losing it orphans them too, unless another viewer holds one.
+                    from gateway.session_viewer_close import arm_detached_orphan_close
+                    for session_id in self.handed_back:
+                        await arm_detached_orphan_close(self.authority, session_id)
+        finally:
+            self._release()
+
+    def _release(self):
         from gateway.session_local_migration import unbind_native_transport
         unbind_native_transport(self.authority, self.actor)
         self.subscriptions.clear()

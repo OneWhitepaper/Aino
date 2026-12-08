@@ -31,6 +31,19 @@ afterEach(() => {
 })
 
 describe('buildToolView image handling', () => {
+  it('does not put the source image in the output preview for a failed edit', () => {
+    const view = buildToolView(
+      part({
+        toolName: 'image_generate',
+        args: { image_url: 'https://cdn.example/source.png' },
+        result: { success: false, image: null, error: 'Image edit failed' }
+      }),
+      ''
+    )
+    expect(view.title).toBe('No image received')
+    expect(view.imageUrl).toBeUndefined()
+  })
+
   it('keeps local image paths for the activity renderer to resolve', () => {
     expect(buildToolView(part({ args: { path: '/Users/me/shot.png' } }), '').imageUrl).toBe('/Users/me/shot.png')
     expect(buildToolView(part({ result: { image_path: '/tmp/out.jpg' } }), '').imageUrl).toBe('/tmp/out.jpg')

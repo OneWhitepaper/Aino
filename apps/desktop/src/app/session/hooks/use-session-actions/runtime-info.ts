@@ -1,6 +1,5 @@
-import { normalizePersonalityValue } from '@/lib/chat-runtime'
+import type { GatewayEventPayload } from '@/lib/chat-messages'
 import { executionMode } from '@/lib/execution-mode'
-import { platformModelStatePatch } from '@/lib/platform-session-model'
 import { rememberSessionExecutionMode } from '@/store/execution-mode'
 import { requestDesktopOnboardingForCredentialWarning } from '@/store/onboarding'
 import { pendingSnapshotFence, reconcilePendingSubmissions } from '@/store/pending-submissions'
@@ -23,10 +22,13 @@ import {
   setYoloActive
 } from '@/store/session'
 import type { SessionOwnerScope } from '@/store/session-request-router'
+import { $sessionStates } from '@/store/session-states'
 import { reportBackendContract, reportInstallMethodWarning } from '@/store/updates'
 import type { SessionRuntimeInfo } from '@/types/hermes'
 
 import type { ClientSessionState } from '../../../types'
+import { modelPickKey } from '../model-pick-ledger'
+import { fenceRuntimeSnapshotPatch, sessionInfoStatePatch } from '../use-message-stream/utils'
 
 import { reconcileOwnerApprovalMode } from './runtime-owner'
 import { publishSessionUsage } from './session-usage'
@@ -39,6 +41,8 @@ export type SessionRuntimeStatePatch = Partial<
     | 'executionMode'
     | 'fast'
     | 'model'
+    | 'modelRevision'
+    | 'revision'
     | 'personality'
     | 'provider'
     | 'reasoningEffort'
@@ -66,6 +70,7 @@ export interface ApplyRuntimeInfoOptions {
    */
   foreground?: boolean
   owner?: SessionOwnerScope
+  sessionId?: string
 }
 
 /** Mirror a session's runtime state into the composer atoms the MAIN pane
@@ -131,7 +136,7 @@ export function publishRuntimeToComposer(state: SessionRuntimeStatePatch): void 
 
 export function applyRuntimeInfo(
   info: SessionRuntimeInfo | undefined,
-  { foreground = true, owner }: ApplyRuntimeInfoOptions = {}
+  { foreground = true, owner, sessionId }: ApplyRuntimeInfoOptions = {}
 ): SessionRuntimeStatePatch | null {
   if (!info) {
     return null
@@ -154,55 +159,22 @@ export function applyRuntimeInfo(
 
   reportInstallMethodWarning(info.install_warning)
 
-  const sessionState: SessionRuntimeStatePatch = { executionMode: executionMode(info.execution_mode) }
+  const patch = sessionInfoStatePatch(info as GatewayEventPayload)
 
-  if (typeof info.model === 'string') {
-    sessionState.model = info.model
+  if (sessionId) {
+    const key =
+      owner && typeof owner === 'object'
+        ? modelPickKey(sessionId, owner.connectionId, owner.targetProfile || owner.profile)
+        : modelPickKey(sessionId, null, owner)
+
+    fenceRuntimeSnapshotPatch(patch, $sessionStates.get()[sessionId], key)
   }
 
-  if (typeof info.provider === 'string') {
-    sessionState.provider = info.provider
+  const sessionState: SessionRuntimeStatePatch = {
+    ...patch,
+    executionMode: executionMode(info.execution_mode),
+    ...(info.branch !== undefined ? { branch: info.branch || '' } : {})
   }
-
-  // Empty string is authoritative, not "no opinion": a detached/bare session
-  // reports `cwd: ''`, and the truthy-only test left `$currentCwd` — and so the
-  // Files pane — pinned to the PREVIOUS project for the rest of the session
-  // (#71254). Empty is routed through ownership release below rather than
-  // persisted, so the pane hides a path it no longer owns instead of blanking.
-  if (typeof info.cwd === 'string') {
-    sessionState.cwd = info.cwd
-  }
-
-  if (info.branch !== undefined) {
-    sessionState.branch = info.branch || ''
-  }
-
-  if (typeof info.personality === 'string') {
-    sessionState.personality = normalizePersonalityValue(info.personality)
-  }
-
-  if (typeof info.reasoning_effort === 'string') {
-    sessionState.reasoningEffort = info.reasoning_effort
-    sessionState.reasoningEffortPending = false
-  }
-
-  if (typeof info.reasoning_effort_wire === 'string') {
-    sessionState.reasoningEffortWire = info.reasoning_effort_wire
-  }
-
-  if (typeof info.service_tier === 'string') {
-    sessionState.serviceTier = info.service_tier
-  }
-
-  if (typeof info.fast === 'boolean') {
-    sessionState.fast = info.fast
-  }
-
-  if (typeof info.yolo === 'boolean') {
-    sessionState.yolo = info.yolo
-  }
-
-  Object.assign(sessionState, platformModelStatePatch(info))
 
   if (info.usage) {
     // Runtime info is an authoritative snapshot. Keep a complete per-runtime

@@ -28,7 +28,9 @@ export const loadSlashCatalog = (
       setCatalog({
         canon: r.canon ?? {},
         categories: r.categories ?? [],
+        commands: r.commands ?? {},
         pairs: r.pairs,
+        retired: r.retired ?? {},
         skillCount: r.skill_count ?? 0,
         sub: r.sub ?? {}
       })

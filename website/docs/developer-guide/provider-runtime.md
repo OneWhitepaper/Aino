@@ -187,8 +187,11 @@ stream reconnects, non-streaming probes, auxiliary negotiation retries and provi
 It retains partial text and a non-retryable `managed_operation_unknown` failure in SessionDB.
 An uncertain tool inference also stops its owning turn: the tool-result commit captures the
 terminal verdict in display metadata before content spill or hints can alter its JSON shape.
-For managed image generation, empty accepted results and cache-save failures stop the turn;
-source-image loading failures before dispatch keep their existing behavior.
+Managed image generation distinguishes uncertain outcomes (no usable response or explicit
+`DESKTOP_OPERATION_UNKNOWN`) from structured service errors and local save failures.
+All three stop the turn without generating another image. A service error reports the HTTP
+status and a request ID when available, without copying the provider's raw error. Source-image
+loading failures before dispatch keep their existing behavior.
 An uncertain compression call also stops the owning turn before further inference, including
 when its main model uses BYOK; the accepted input and original transcript remain available.
 Only proven pre-send connect or pool failures retain automatic retry. An explicit new request
@@ -226,7 +229,7 @@ Hermes supports a configured fallback provider chain — a list of `(provider, m
 
 ### What does NOT support fallback
 
-- **Subagent delegation** (`tools/delegate_tool.py`): subagents inherit the parent's provider but not the fallback config
+- **Subagent delegation** (`agent/subagents/spawn.py`): subagents inherit the parent's provider but not the fallback config
 - **Auxiliary tasks**: use their own independent provider auto-detection chain (see Auxiliary model routing above)
 
 Unpinned cron jobs **do** support fallback: `run_job()` reads `fallback_providers` (or legacy `fallback_model`) from `config.yaml` and passes it to `AIAgent(fallback_model=...)`, matching the gateway's `_load_fallback_model()` pattern. A job with its own `provider` / `model` / `base_url` gets no chain, the same rule as a pinned delegation child. See [Cron Internals](./cron-internals.md).

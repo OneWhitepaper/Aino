@@ -62,6 +62,7 @@ import {
   formatCountdown,
   formatErrorDiagnostics,
   formatResetClock,
+  isManagedTerminalOperation,
   isOAuthReauthSurface,
   providerSettingsUrl,
   scheduledRetryDelayMs,
@@ -1403,7 +1404,27 @@ const AssistantActionBar: FC<MessageActionProps> = ({
 }) => {
   const { t } = useI18n()
   const copy = t.assistant.thread
-  const { reload: reloadMessage, disabled: reloadDisabled } = useActionBarReload()
+  const { reload: reloadMessage, disabled: runtimeReloadDisabled } = useActionBarReload()
+  const replayBlocked = useAuiState(s => {
+    const messages = s.thread.messages
+    const index = threadMessageIndex(messages, s.message.id)
+    let first = index
+
+    while (first > 0 && messages[first - 1]?.role !== 'user') {
+      first--
+    }
+
+    for (let i = first; i >= 0 && i < messages.length && messages[i]?.role !== 'user'; i++) {
+      const metadata = messages[i]?.metadata?.custom as { errorSurface?: ErrorSurface } | undefined
+
+      if (isManagedTerminalOperation(metadata?.errorSurface?.code)) {
+        return true
+      }
+    }
+
+    return false
+  })
+  const reloadDisabled = runtimeReloadDisabled || replayBlocked
 
   const [pickerOpen, setPickerOpen] = useState(false)
   const { enabled: reactionsEnabled, react, reactions: shownReactions } = useMessageReactions(messageId, 'assistant')
@@ -1482,13 +1503,14 @@ const AssistantActionBar: FC<MessageActionProps> = ({
                   onSelect: () => readAloud.onActivate({ shiftKey: true }),
                   disabled: readAloud.disabled
                 })}
-              {renderActionItem(kit, {
-                iconNode: <RefreshCwIcon className="size-3.5" />,
-                key: 'refresh',
-                label: copy.refresh,
-                disabled: reloadDisabled,
-                onSelect: reload
-              })}
+              {!replayBlocked &&
+                renderActionItem(kit, {
+                  iconNode: <RefreshCwIcon className="size-3.5" />,
+                  key: 'refresh',
+                  label: copy.refresh,
+                  disabled: reloadDisabled,
+                  onSelect: reload
+                })}
             </>
           )}
         >

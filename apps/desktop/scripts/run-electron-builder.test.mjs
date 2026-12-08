@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'vitest'
+import { afterEach, test, vi } from 'vitest'
 import { requireMsixPublisher } from '../../../scripts/msix-shared.mjs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
@@ -12,6 +12,7 @@ import { createRequire } from 'node:module'
 const builderEntry = createRequire(import.meta.url).resolve('electron-builder')
 const { configureBuildCommand, createYargs, normalizeOptions } = await import(new URL('./builder.js', 'file://' + builderEntry).href)
 import { productOutput } from '../../../scripts/build/frontend-common.mjs'
+afterEach(() => vi.unstubAllEnvs())
 
 test('validate-only admits real prepared inputs without launching tools and rejects unsafe arguments', async () => {
   const source = path.resolve(import.meta.dirname, '../../..')
@@ -153,6 +154,97 @@ test('MSIX packaging requires the configured Aino certificate subject', () => {
   assert.throws(() => requireMsixPublisher({}), /AZURE_SIGN_PUBLISHER/)
   const publisher = 'CN=Fixture Publisher'
   assert.equal(requireMsixPublisher({ AZURE_SIGN_PUBLISHER: publisher }), publisher)
+})
+
+test('NSIS source invocation prepares the explicit format without requiring an MSIX publisher', () => {
+  vi.stubEnv('HERMES_DESKTOP_VARIANT', 'bundled')
+  vi.stubEnv('_HERMES_CHANNEL_REQUEST_JSON', '')
+  const calls = []
+  assert.equal(runElectronBuilder(['--win', 'nsis', '--x64'], {
+    spawn: (_node, args) => { calls.push(args); return { status: 0 } },
+  }), 0)
+  const prepare = calls.find(args => args[0].endsWith('prepare-packaging-tools.mjs'))
+  assert.equal(prepare[prepare.indexOf('--format') + 1], 'nsis')
+  for (const args of [['--win', 'nsis', 'zip', '--x64'], ['--win', 'nsis', '--arm64'],
+    ['--win', 'nsis', 'zip', '--x64', '--dir']]) {
+    assert.throws(() => runElectronBuilder(args, { spawn: () => { throw new Error('must reject before spawning') } }), /NSIS/)
+  }
+  for (const variant of ['', 'store', 'light']) {
+    vi.stubEnv('HERMES_DESKTOP_VARIANT', variant)
+    assert.throws(() => runElectronBuilder(['--win', 'nsis', '--x64'], {
+      spawn: () => { throw new Error('must reject before spawning') },
+    }), /NSIS/)
+  }
+})
+
+test('prepared NSIS forwards local tools and a Windows-only generic config for the updater cache', async () => {
+  vi.stubEnv('HERMES_DESKTOP_VARIANT', 'bundled')
+  vi.stubEnv('_HERMES_CHANNEL_REQUEST_JSON', '')
+  vi.stubEnv('AZURE_SIGN_PUBLISHER', '')
+  vi.stubEnv('CLOUDFLARE_R2_PUBLIC_URL', '')
+  const source = path.resolve(import.meta.dirname, '../../..')
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'builder-nsis-'))
+  try {
+    const electron = path.join(out, 'electron.zip')
+    fs.writeFileSync(electron, 'fixture archive')
+    const toolsets = Object.fromEntries(['sevenZip', 'icons', 'winCodeSign', 'nsis'].map(name => [name, path.join(out, name)]))
+    toolsets.nsisResources = path.join(toolsets.nsis, 'plugins')
+    for (const dir of Object.values(toolsets)) fs.mkdirSync(dir, { recursive: true })
+    fs.mkdirSync(path.join(toolsets.sevenZip, 'bin'))
+    for (const name of ['bin/7za.exe', 'LICENSE.txt', 'COPYING']) fs.writeFileSync(path.join(toolsets.sevenZip, name), name)
+    const entry = process.platform === 'win32' ? 'makensis.cmd' : 'makensis'
+    fs.writeFileSync(path.join(toolsets.nsis, entry), 'compiler fixture')
+    const dotnetRoot = path.join(out, 'dotnet')
+    fs.mkdirSync(dotnetRoot)
+    const windows = { makeappx: path.join(toolsets.winCodeSign, 'makeappx.exe'),
+      signtool: path.join(toolsets.winCodeSign, 'signtool.exe'), dotnetRoot }
+    const manifest = await publishPackagingInputs({ source, out, target: 'win32-x64', formats: ['nsis'], electron, toolsets, windows })
+    const nativeDeps = path.join(out, 'native')
+    fs.mkdirSync(path.join(nativeDeps, 'node-pty'), { recursive: true })
+    fs.writeFileSync(path.join(nativeDeps, 'node-pty/package.json'), '{}')
+    recordNativeInputs({ source, out: nativeDeps, platform: 'win32', arch: 'x64' })
+    const args = ['--prepared', manifest, '--native-deps', nativeDeps, '--win', 'nsis', '--x64']
+    let forwarded
+    assert.equal(runElectronBuilder(args, { spawn: (_node, argv) => { forwarded = argv; return { status: 0 } } }), 0)
+    const cli = forwarded.slice(forwarded.findIndex(arg => arg.endsWith('cli.js')) + 1)
+    const parsed = normalizeOptions(await configureBuildCommand(createYargs()).parse(cli))
+    assert.equal(parsed.publish, 'never')
+    assert.equal(parsed.config.publish, undefined)
+    assert.deepEqual(parsed.config.win.publish, { provider: 'generic',
+      url: 'https://cdn.petoi.cn/releases/win32/nsis/x64/stable/', channel: 'stable' })
+    assert.deepEqual([...parsed.targets.values()].flatMap(arches => [...arches.values()]), [['nsis']])
+    const copied = parsed.config.toolsets.nsis
+    assert.ok(copied.url.startsWith('file://'))
+    assert.equal(parsed.config.toolsets.nsisResources, undefined)
+    const supplier = await import(new URL('./toolsets/nsis.js', 'file://' + createRequire(import.meta.url).resolve('app-builder-lib')).href)
+    const compiler = await supplier.getMakeNsisPath(copied, path.join(source, 'apps/desktop/build'))
+    assert.equal(fs.readFileSync(compiler.path, 'utf8'), 'compiler fixture')
+    assert.ok(fs.statSync(await supplier.getNsisPluginsPath(copied, path.join(source, 'apps/desktop/build'))).isDirectory())
+    const hook = forwarded.find(arg => arg.endsWith('/use-prepared-nsis-templates.mjs'))
+    assert.ok(hook)
+    const nsisUtil = new URL('./targets/win/nsis/nsisUtil.js', 'file://' + createRequire(import.meta.url).resolve('app-builder-lib')).href
+    const child = spawnSync(process.execPath, ['--import', hook, '--input-type=module', '-e',
+      `console.log((await import(${JSON.stringify(nsisUtil)})).nsisTemplatesDir)`], { encoding: 'utf8' })
+    assert.equal(child.status, 0, child.stderr)
+    assert.equal(child.stdout.trim(), path.join(source, 'apps/desktop/build/prepared-packaging-tools/nsis-templates'))
+    const { getAppUpdatePublishConfiguration, writeAppUpdateYaml } = await import(new URL('./publish/PublishManager.js',
+      'file://' + createRequire(import.meta.url).resolve('app-builder-lib')).href)
+    const configuration = await getAppUpdatePublishConfiguration({
+      platformOptions: parsed.config.win, config: { publish: [{ provider: 'github', owner: 'unused', repo: 'unused' }] },
+      platform: [...parsed.targets.keys()][0], appInfo: { updaterCacheDirName: 'aino-bundled-updater' },
+      expandMacro: value => value, isForceCodeSigningVerification: true,
+      signingManager: { value: Promise.resolve({ computedPublisherName: { value: Promise.resolve(null) } }) },
+    }, null, 1, false)
+    assert.equal(configuration.provider, 'generic')
+    assert.equal(configuration.updaterCacheDirName, 'aino-bundled-updater')
+    assert.equal(configuration.publisherName, undefined)
+    await writeAppUpdateYaml(path.join(out, 'resources'), configuration)
+    const yaml = fs.readFileSync(path.join(out, 'resources/app-update.yml'), 'utf8')
+    assert.match(yaml, /updaterCacheDirName: aino-bundled-updater/)
+    assert.match(yaml, /url: https:\/\/cdn\.petoi\.cn\/releases\/win32\/nsis\/x64\/stable\//)
+    fs.writeFileSync(path.join(toolsets.nsis, entry), 'tampered compiler')
+    assert.throws(() => runElectronBuilder(args, { spawn: () => { throw new Error('must not run') } }), /changed packaging input/)
+  } finally { fs.rmSync(out, { recursive: true, force: true }) }
 })
 
 test('Linux executable identity fits update-alternatives while preserving the display name', () => {

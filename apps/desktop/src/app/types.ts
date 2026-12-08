@@ -132,6 +132,7 @@ export type SidebarNavId =
   | 'artifacts'
   | 'command-center'
   | 'cron'
+  | 'inbox'
   | 'messaging'
   | 'new-session'
   | 'profiles'
@@ -178,6 +179,8 @@ export interface ClientSessionState {
   model: string
   provider: string
   platformModel?: PlatformSessionModel | null
+  revision?: number
+  modelRevision?: number
   reasoningEffort: string
   /** Gateway-reported wire level for `reasoningEffort`; '' until the backend
    *  has stamped the current pick (so a clamp is never inferred client-side). */

@@ -41,6 +41,7 @@ export interface AgentNoticePayload {
   id?: string
   /** Full text behind a short `text` (the low-disk auto-prune question): the toast's expandable body. */
   detail?: string
+  scope?: 'account' | 'session' | null
   metrics?: {
     free_bytes: number
     total_bytes: number
@@ -107,13 +108,60 @@ function formatNoticeBytes(value: number | null, locale: string, unavailable: st
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value / 1024 ** unit)} ${units[unit]}`
 }
 
+/** Who raised (or withdrew) a notice: `backend` is the (connection, profile) scope key. */
+export interface NoticeOwner {
+  backend: string
+  sessionId: null | string
+}
+
+/** A scoped `notification.clear`: what ended, and whose frame said so. */
+export interface NoticeEnding {
+  owner: NoticeOwner
+  scope: 'account' | 'session'
+}
+
+// One toast per notice key is shown account-wide, so it can stand for many owners at once: per key, per
+// backend, the sessions whose `notification.show` raised it (a show without a session claims as NO_SESSION).
+// The toast is dismissed only when no owner remains. A session clear drops that one session (a session clear
+// naming no session drops nothing); an account clear drops every owner of ITS backend, never another
+// backend's; a replacement show of the same key only adds its owner. Entries live only while the toast does
+// (its onDismiss drops them: a clear, its ttl, the user closing it), so the map stays small.
+const NO_SESSION = '\u0000'
+const noticeOwners = new Map<string, Map<string, Set<string>>>()
+
+function claimNotice(id: string, owner: NoticeOwner | undefined): void {
+  const backends = noticeOwners.get(id) ?? new Map<string, Set<string>>()
+  const backend = owner?.backend ?? ''
+  const sessions = backends.get(backend) ?? new Set<string>()
+
+  sessions.add(owner?.sessionId || NO_SESSION)
+  backends.set(backend, sessions)
+  noticeOwners.set(id, backends)
+}
+
+/** Drop the claims `ending` withdraws; true when the notice still has an owner. */
+function releaseNotice(backends: Map<string, Set<string>>, { owner, scope }: NoticeEnding): boolean {
+  if (scope === 'account') {
+    backends.delete(owner.backend)
+  } else if (owner.sessionId) {
+    const sessions = backends.get(owner.backend)
+
+    sessions?.delete(owner.sessionId)
+
+    if (sessions?.size === 0) {
+      backends.delete(owner.backend)
+    }
+  }
+
+  return backends.size > 0
+}
+
 /** `credits.window_limit` (agent/credits_tracker.py CREDITS_WINDOW_LIMIT_KEY). */
 const WINDOW_LIMIT_KEY = 'credits.window_limit'
-/** `model.large_notice` (tui_gateway/model_switch.py LARGE_MODEL_NOTICE_KEY): switched to a Large model. */
-const LARGE_MODEL_NOTICE_KEY = 'model.large_notice'
 
 /** `credits.window.<gauge id>`: a window plan's 90% heads-up (CREDITS_WINDOW_APPROACH_PREFIX). */
 const WINDOW_APPROACH_PREFIX = 'credits.window.'
+const LARGE_MODEL_NOTICE_KEY = 'model.large_notice'
 
 const LEVEL_TO_TOAST_KIND: Record<string, NotificationKind> = {
   error: 'error',
@@ -198,7 +246,7 @@ export function noticeAccent(payload: AgentNoticePayload | undefined): string | 
   }
 
   // A window plan's 90% heads-up (`credits.window.<id>`, agent/credits_tracker.py): orange, like the
-  // credits gauge past 75%. Same for the Large-model warning.
+  // credits gauge past 75%.
   if (payload?.key?.startsWith(WINDOW_APPROACH_PREFIX) || payload?.key === LARGE_MODEL_NOTICE_KEY) {
     return 'var(--ui-orange)'
   }
@@ -347,28 +395,58 @@ export function showLargeModelNotice(text: string): void {
 export function showAgentNotice(payload: AgentNoticePayload | undefined, owner?: AgentNoticeOwner): void {
   const toast = noticeToToast(payload, owner)
 
-  if (toast) {
-    notify(toast)
+  if (!toast) {
+    return
   }
+
+  const id = toast.id
+
+  if (!id) {
+    notify(toast)
+
+    return
+  }
+
+  claimNotice(id, owner ? { backend: scopedNoticeId('', owner), sessionId: owner.sessionId ?? null } : undefined)
+  notify({ ...toast, onDismiss: () => noticeOwners.delete(id) })
 }
 
 /**
- * Dismiss the toast a `notification.clear` targets. The clear only ever names a
- * `key`, which we used as the toast id, so this is a key-matched dismissal.
+ * Withdraw what a `notification.clear` ended (the notice `key` is the toast
+ * id). `ending` absent (an older gateway's unscoped clear): dismiss outright.
+ * Scoped: drop the claims it names, and dismiss once no owner remains.
  */
-export function clearAgentNotice(key: string | undefined, owner?: AgentNoticeOwner): void {
-  if (key) {
-    const id = scopedNoticeId(key, owner)
-    const notice = $notifications.get().find(item => item.id === id)
-
-    // The existing slash mirror clears the warning before returning the snooze receipt.
-    // Keep its reading record until the action's real acknowledgement settles.
-    if (notice?.deferredUntil || (notice?.pendingAction && notice[notice.pendingAction]?.deferForMs)) {
-      return
-    }
-
-    dismissNotification(id)
+export function clearAgentNotice(
+  key: string | undefined,
+  owner?: AgentNoticeOwner,
+  scope?: 'account' | 'session' | null
+): void {
+  if (!key || (scope === 'session' && !owner?.sessionId)) {
+    return
   }
+
+  const id = scopedNoticeId(key, owner)
+  const notice = $notifications.get().find(item => item.id === id)
+
+  if (notice?.deferredUntil || (notice?.pendingAction && notice[notice.pendingAction]?.deferForMs)) {
+    return
+  }
+
+  const backends = noticeOwners.get(id)
+  if (
+    scope &&
+    owner &&
+    backends &&
+    releaseNotice(backends, {
+      owner: { backend: scopedNoticeId('', owner), sessionId: owner.sessionId ?? null },
+      scope
+    })
+  ) {
+    return
+  }
+
+  noticeOwners.delete(id)
+  dismissNotification(id)
 }
 
 // Only these credit notices are urgent enough to break through as a native OS

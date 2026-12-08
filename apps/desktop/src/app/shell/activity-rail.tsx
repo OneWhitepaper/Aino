@@ -16,6 +16,7 @@ import {
 import type { ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 
+import { INBOX_NAV_ITEM, InboxNavBadge } from '@/app/chat/sidebar/inbox-nav-badge'
 import { contributedSidebarNav } from '@/app/chat/sidebar/navigation'
 import { BUILTIN_SIDEBAR_NAV } from '@/app/chat/sidebar/navigation-items'
 import { CONTEXT_SPLIT_KIT, SplitSubmenu } from '@/app/chat/sidebar/split-submenu'
@@ -43,6 +44,7 @@ import { DOCUMENTATION_URL } from '@/lib/brand'
 import { openExternalLink } from '@/lib/external-link'
 import { recordAction } from '@/store/desktop-metrics'
 import { canUseHud, toggleHud } from '@/store/hud'
+import { $inboxAvailable } from '@/store/inbox'
 import { $interfaceMode, shownInMode } from '@/store/interface-mode'
 import { openRouteTile } from '@/store/route-tiles'
 import { setSettingsScope } from '@/store/settings-scope'
@@ -91,12 +93,13 @@ export function ActivityRail() {
   const navigate = useNavigate()
   const mode = useStore($workspaceMode)
   const interfaceMode = useStore($interfaceMode)
+  const inboxAvailable = useStore($inboxAvailable)
   const panes = useContributions('panes')
   const contributions = useContributions(SIDEBAR_NAV_AREA)
   const preferences = useContributions(SIDEBAR_NAV_PREFS_AREA)
 
   const items = applySidebarNavPrefs(
-    [...BUILTIN_SIDEBAR_NAV, ...contributedSidebarNav(contributions)].filter(
+    [...BUILTIN_SIDEBAR_NAV, ...(inboxAvailable ? [INBOX_NAV_ITEM] : []), ...contributedSidebarNav(contributions)].filter(
       item => item.route && shownInMode(interfaceMode)(item)
     ),
     preferences
@@ -157,6 +160,7 @@ export function ActivityRail() {
                   }}
                 >
                   <Icon className="size-5" />
+                  {item.id === 'inbox' && <InboxNavBadge />}
                 </RailButton>
               </span>
             </ContextMenuTrigger>

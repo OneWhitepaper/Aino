@@ -1,0 +1,109 @@
+name: Windows x64 NSIS exact-byte install acceptance
+
+on:
+  push:
+    branches: [codex/windows-x64-nsis-acceptance-20261206]
+    paths: [.github/workflows/windows-nsis-acceptance.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # Immutable candidate: the smoke driver may change; the EXE and file manifest do not.
+  BUILD_RUN: '47609901325'
+  BUILD_SHA: 339ce2aee02790ff2ee010aad6622e8c97160ffd
+  PYTHONUTF8: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  build-ready:
+    if: github.repository == 'OneWhitepaper/Aino' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Require the pinned candidate artifacts from the read-only build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          while state=$(gh run view "$BUILD_RUN" -R "$GITHUB_REPOSITORY" --json status,headSha); do
+            [[ $(jq -r .headSha <<< "$state") == "$BUILD_SHA" ]]
+            if [[ $(jq -r .status <<< "$state") == completed ]]; then break; fi
+            sleep 60
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" --jq '.artifacts[] | select(.expired == false) | .name' > artifacts.txt
+          grep -Fx "windows-nsis-x64-inspection-$BUILD_SHA-$BUILD_RUN-1" artifacts.txt
+          grep -Fx "windows-nsis-x64-feasibility-$BUILD_SHA-$BUILD_RUN-1" artifacts.txt
+
+  native:
+    needs: build-ready
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Isolate user state and record the actual Windows host
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'aino-nsis-candidate'
+          "HERMES_HOME=$root/driver-home" | Add-Content -LiteralPath $env:GITHUB_ENV
+          "HERMES_RUNTIME_DIR=$root/driver-runtime" | Add-Content -LiteralPath $env:GITHUB_ENV
+          $private = Join-Path $root 'private'
+          New-Item -ItemType Directory -Path $private -Force | Out-Null
+          $os = Get-CimInstance Win32_OperatingSystem
+          $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+            [Security.Principal.WindowsBuiltInRole]::Administrator)
+          @{ caption=$os.Caption; version=$os.Version; productType=[int]$os.ProductType;
+            elevated=$admin; architecture='x64' } | ConvertTo-Json |
+            Set-Content -Encoding UTF8 -LiteralPath (Join-Path $private 'host.json')
+      - uses: ./.github/actions/setup-pm
+        id: pm
+        with:
+          toolchain: all
+          test-environment: 'true'
+          extras: '[]'
+          archive-inputs: 'false'
+          cache: 'false'
+          cache-python: 'false'
+          cache-node: 'false'
+          save-tools-cache: 'false'
+          save-python-cache: 'false'
+          save-node-cache: 'false'
+      - name: Test the verifier and provision the existing desktop smoke harness
+        shell: bash
+        env:
+          HERMES_PYTHON: ${{ steps.pm.outputs.python-path }}
+        run: |
+          bash scripts/run_tests.sh tests/scripts/test_release_nsis_candidate.py
+          just js-install-tests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          repository: OneWhitepaper/Aino
+          run-id: ${{ env.BUILD_RUN }}
+          pattern: windows-nsis-x64-*-${{ env.BUILD_SHA }}-${{ env.BUILD_RUN }}-1
+          merge-multiple: true
+          path: ${{ runner.temp }}/aino-nsis-replay
+      - name: Install the exact candidate and test authenticated local chat, tool and complete uninstall
+        shell: pwsh
+        run: |
+          $kit = Join-Path $env:RUNNER_TEMP 'aino-nsis-replay'
+          Get-Command openssl.exe -ErrorAction Stop | Out-Null
+          & tests/install/e2e-assets/windows-nsis-smoke.ps1 -Commit $env:BUILD_SHA -ReplayInputs $kit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Project strictly bounded receipts, including failed milestones
+        id: evidence
+        if: always() && steps.pm.outcome == 'success'
+        shell: pwsh
+        run: |
+          python -m scripts.releases.nsis_candidate replay-collect --commit $env:BUILD_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.evidence.outcome != 'skipped'
+        with:
+          name: nsis-x64-replay-receipt-${{ env.BUILD_SHA }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/aino-nsis-candidate/public/candidate.json
+          if-no-files-found: error
+          retention-days: 7

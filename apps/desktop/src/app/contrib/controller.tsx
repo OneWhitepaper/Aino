@@ -40,6 +40,7 @@ import {
 } from '@/components/pane-shell/tree/store'
 import { TOOL_PANEL_DEFAULT_WIDTH } from '@/components/pane-shell/tree/tool-panel-policy'
 import { $workspaceMode, $workspaceOwnerLabels, workspaceOwnerTitle } from '@/components/pane-shell/workspace-scope'
+import { AppPromptOverlays } from '@/components/prompt-overlays'
 import { Codicon } from '@/components/ui/codicon'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { discoverBundledPlugins } from '@/contrib/plugins'
@@ -56,6 +57,7 @@ import { profiles as profileArchives } from '@/sdk/bridge'
 import { $botChatScopes } from '@/store/bot-chat-scope'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
 import { watchDeadSessionPrune } from '@/store/dead-session-prune'
+import { watchInbox } from '@/store/inbox'
 import { $interfaceMode, modeLayout, setModeContext, toggleSimpleMode } from '@/store/interface-mode'
 import {
   $fileBrowserOpen,
@@ -86,7 +88,7 @@ import { watchSessionPins } from '@/store/session-pin-sync'
 import { watchUnreadWriteGuard } from '@/store/session-unread-remote'
 import { bindSummaryPanelVisibility } from '@/store/summary-panel-policy'
 import { $toolWorkspaceCwd } from '@/store/tool-session'
-import { isAuxiliaryWindow, isBrowserWindow, isHudWindow } from '@/store/windows'
+import { isAuxiliaryWindow, isBrowserWindow, isHudWindow, isMainWindow } from '@/store/windows'
 
 import { SUBAGENT_PANEL_ID } from '../agents/subagent-panel'
 import { SubagentPanel } from '../agents/subagent-panel-view'
@@ -493,6 +495,12 @@ watchSessionPins()
 // Release unread-write guards once a list page confirms the value we wrote.
 watchUnreadWriteGuard()
 
+// Scheduled-job results (sidebar Inbox row + new-result alerts). Session
+// windows/HUD/Browser render no sidebar; only the main window raises alerts.
+if (!isAuxiliaryWindow()) {
+  watchInbox({ announce: isMainWindow() })
+}
+
 // Drop local pins/drafts/queued prompts whose sessions no longer exist on the
 // backend — otherwise every boot re-requests the dead ids and 404s on each.
 watchDeadSessionPrune()
@@ -864,6 +872,7 @@ export function ContribController() {
         <AppContextMenu />
         <HudShell />
         <PluginPreviewConsentDialog />
+        <AppPromptOverlays />
       </ContribWiring>
     )
   }
@@ -873,6 +882,7 @@ export function ContribController() {
       <ContribWiring>
         <BrowserPopoutShell />
         <PluginPreviewConsentDialog />
+        <AppPromptOverlays />
       </ContribWiring>
     )
   }
@@ -889,6 +899,7 @@ export function ContribController() {
         {/* App-owned answer to a plugin's ctx.preview.executeJavaScript. Plugins
             run in every window kind, so each shell mounts it. */}
         <PluginPreviewConsentDialog />
+        <AppPromptOverlays />
         <div
           className="relative flex h-full min-h-0 w-screen flex-col bg-(--ui-bg-chrome) text-(--ui-text-primary)"
           data-bot-workspace={workspaceMode === 'bots' && view === 'chat' ? '' : undefined}

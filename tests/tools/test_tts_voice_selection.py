@@ -109,7 +109,7 @@ def test_provider_switch_reshapes_the_schema_at_once(monkeypatch):
     import sys
     from types import ModuleType
 
-    import model_tools
+    from tools import schemas as tool_schemas
     from hermes_constants import get_hermes_home
 
     monkeypatch.setenv("ELEVENLABS_API_KEY", "el-test-key")
@@ -122,7 +122,7 @@ def test_provider_switch_reshapes_the_schema_at_once(monkeypatch):
         config_path.write_text(f"tts:\n  provider: {provider}\n")
         os.utime(config_path, (stamp, stamp))
         # The un-collapsed listing is what tool_describe serves for a deferred tool.
-        defs = model_tools.get_tool_definitions(enabled_toolsets=["tts"], quiet_mode=True, skip_tool_search_assembly=True)
+        defs = tool_schemas.get_tool_definitions(enabled_toolsets=["tts"], quiet_mode=True, skip_tool_search_assembly=True)
         (tts,) = [d for d in defs if d["function"]["name"] == "text_to_speech"]
         return set(tts["function"]["parameters"]["properties"])
 
@@ -137,7 +137,7 @@ def test_deferred_find_voices_passes_the_bridge(monkeypatch):
     import sys
     from types import ModuleType
 
-    import model_tools
+    from tools import calls as call_path
     from hermes_constants import get_hermes_home
 
     monkeypatch.setenv("ELEVENLABS_API_KEY", "el-test-key")
@@ -146,5 +146,5 @@ def test_deferred_find_voices_passes_the_bridge(monkeypatch):
     monkeypatch.setattr(tts_tool, "_find_voices", lambda find: json.dumps({"success": True, "find": find}))
 
     call = {"calls": [{"name": "text_to_speech", "arguments": {"find_voices": {"query": "orc"}}}]}
-    result = json.loads(model_tools.handle_function_call("tool_call", call, enabled_toolsets=["tts"]))
+    result = json.loads(call_path.handle_function_call("tool_call", call, enabled_toolsets=["tts"]))
     assert result == {"success": True, "find": {"query": "orc"}}

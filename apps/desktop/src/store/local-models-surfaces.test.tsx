@@ -20,6 +20,9 @@ vi.mock('@/store/profile', async (): Promise<object> => {
   // default here so the settings surfaces render without the non-default warning.
   return {
     $activeGatewayProfile: atom<string>('work'),
+    $newChatRoute: atom(null),
+    $newChatProfile: atom(null),
+    $newChatConnectionId: atom(null),
     $profileScope: atom<string>('work'),
     $profiles: atom([{ name: 'work', is_default: true }]),
     $showAllProfiles: atom(false),

@@ -8,6 +8,7 @@ class BundledProcessRecord {
     [int]$ProcessId
     [string]$ExecutablePath
     [string]$CommandLine
+    [datetime]$CreationDate
     BundledProcessRecord([int]$Id, [string]$Exe, [string]$Command) {
         $this.ProcessId = $Id
         $this.ExecutablePath = $Exe
@@ -44,6 +45,30 @@ $script:processRecords = @(
 $rows = Main-Processes $exe
 if ($rows.Count -ne 1 -or $rows[0].ProcessId -ne 100) { throw 'Installed main-process filtering changed' }
 Write-Output 'PASS: exact executable identity excludes Electron children and unrelated processes'
+
+$click = [DateTimeOffset]::FromUnixTimeMilliseconds(1700000000000)
+$oldPid = 100
+$clickedAt = $click.ToUnixTimeMilliseconds()
+$script:processRecords = @(
+    [BundledProcessRecord]::new($oldPid, $exe, 'Hermes.exe'),
+    [BundledProcessRecord]::new(105, $exe, 'Hermes.exe'),
+    [BundledProcessRecord]::new(106, $exe, 'Hermes.exe'),
+    [BundledProcessRecord]::new(107, $exe, 'Hermes.exe --type=renderer')
+)
+$script:processRecords[0].CreationDate = $click.UtcDateTime
+$script:processRecords[1].CreationDate = $click.UtcDateTime.AddSeconds(-1)
+$script:processRecords[2].CreationDate = $click.UtcDateTime.AddSeconds(1)
+$script:processRecords[3].CreationDate = $click.UtcDateTime.AddSeconds(1)
+$newRows = Main-Processes $exe -Filter {
+    $_.ProcessId -ne $oldPid -and ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() -ge $clickedAt
+}
+if ($newRows -isnot [array] -or $newRows.Count -ne 1 -or $newRows[0] -isnot [BundledProcessRecord] -or
+    $newRows[0].ProcessId -ne 106) { throw 'Relaunch selection did not isolate the new main process' }
+$observed = Main-Processes $exe -Filter { $_.ProcessId -eq 106 }
+$missing = Main-Processes $exe -Filter { $_.ProcessId -eq 999 }
+if ($observed -isnot [array] -or $observed.Count -ne 1 -or $observed[0].ProcessId -ne 106 -or
+    $missing -isnot [array] -or $missing.Count -ne 0) { throw 'Current PID selection lost its zero/one-row array' }
+Write-Output 'PASS: filtered main-process arrays distinguish a new launch and an absent PID'
 
 $englishWarning = 'Type "allow pasting" below and press Enter to allow pasting.'
 if ((Get-DevToolsPastePhrase $englishWarning) -cne 'allow pasting') { throw 'English DevTools paste confirmation changed' }

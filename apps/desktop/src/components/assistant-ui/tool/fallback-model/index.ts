@@ -2,10 +2,18 @@ import { stripAnsi } from '@hermes/shared/ansi'
 
 import { type ToolTitleKey, translateNow } from '@/i18n'
 import { normalizeExternalUrl } from '@/lib/external-link'
+import { generatedImageFromResult } from '@/lib/generated-images'
 import { isFileMediaPath, mediaKind } from '@/lib/media'
 import { summarizeShellCommand } from '@/lib/summarize-command'
 import { capitalize, firstStringField, normalize } from '@/lib/text'
-import { CONNECTION_CARD_KEY, isCardTool, isFileEditTool, isShellTool, isSilentTool } from '@/lib/tool-render-class'
+import {
+  CONNECTION_CARD_KEY,
+  isCardTool,
+  isFileEditTool,
+  isShellTool,
+  isSilentTool,
+  resolveCardToolName
+} from '@/lib/tool-render-class'
 import { envelopeErrorText, toolResultRecord } from '@/lib/tool-result-metadata'
 import { extractToolErrorMessage, formatToolResultSummary } from '@/lib/tool-result-summary'
 
@@ -1611,6 +1619,31 @@ function toolOutputStreams(part: ToolPart, argsRecord: Record<string, unknown>, 
   }
 }
 
+function toolResultPresentation(
+  part: ToolPart,
+  meta: ReturnType<typeof toolMeta>,
+  status: ToolStatus,
+  args: Record<string, unknown>,
+  result: Record<string, unknown>
+) {
+  const imageCall = resolveCardToolName(part.toolName, part.args) === 'image_generate'
+  // A reference image is not an output. Only use paths returned by the generator.
+  const imageUrl = imageCall ? generatedImageFromResult(part.result) || undefined : toolImageUrl(args, result)
+
+  if (part.result === undefined) {
+    return { baseTitle: meta.pending, imageUrl }
+  }
+
+  if (part.toolName === 'memory' && status !== 'success') {
+    return { baseTitle: translateNow('assistant.tool.memoryWriteNoted'), imageUrl }
+  }
+
+  return {
+    baseTitle: imageCall && !imageUrl ? translateNow('assistant.tool.imageResultMissing') : meta.done,
+    imageUrl
+  }
+}
+
 export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
   const argsRecord = parseMaybeObject(part.args)
   const resultRecord = toolResultRecord(part)
@@ -1619,16 +1652,7 @@ export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
   // Skip residual error-heuristic text once status is success (stale isError
   // envelope over a landed memory write would otherwise foul the subtitle).
   const error = status === 'success' ? '' : toolErrorText(part, resultRecord)
-  // Over-budget memory refusals stay amber — don't claim "Saved".
-  const memoryMissed = part.toolName === 'memory' && part.result !== undefined && status !== 'success'
-
-  const baseTitle =
-    part.result === undefined
-      ? meta.pending
-      : memoryMissed
-        ? translateNow('assistant.tool.memoryWriteNoted')
-        : meta.done
-
+  const { baseTitle, imageUrl } = toolResultPresentation(part, meta, status, argsRecord, resultRecord)
   const titleParts = dynamicTitle(
     part,
     argsRecord,
@@ -1676,7 +1700,7 @@ export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
     detailLabel: error ? translateNow('assistant.tool.errorDetails') : toolDetailLabel(part.toolName),
     durationLabel: durationLabel(resultRecord),
     icon: meta.icon,
-    imageUrl: toolImageUrl(argsRecord, resultRecord),
+    imageUrl,
     inlineDiff,
     fileDiffs: nativeFileDiffs(resultRecord),
     previewTarget: toolPreviewTarget(part.innerToolName || part.toolName, argsRecord, resultRecord),

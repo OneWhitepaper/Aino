@@ -8,6 +8,14 @@ export const frErrorCodes: Partial<ThreadCopy['errorCodes']> = {
     title: 'Résultat de la demande non confirmé',
     body: 'La réponse complète n’a pas été reçue. La conversation et les éléments reçus sont conservés. La demande a peut-être été exécutée ; Aino ne l’a pas renvoyée automatiquement. Vérifiez les actions effectuées avant de décider de renvoyer la demande.'
   },
+  managed_image_service_error: {
+    title: 'Le service de génération d’images a renvoyé une erreur',
+    body: 'Le service a renvoyé une erreur au lieu d’une image. Votre conversation a été enregistrée. Aino n’a pas renvoyé la demande. En cas de doute sur la facturation, consultez votre consommation avant de réessayer.'
+  },
+  managed_image_delivery_error: {
+    title: 'Impossible d’enregistrer l’image sur cet appareil',
+    body: 'Le service a renvoyé les données de l’image, mais Aino n’a pas pu les enregistrer. Vérifiez l’espace libre et les autorisations d’écriture. Aino n’a pas demandé une autre image.'
+  },
   managed_billing_unavailable: {
     title: 'État de l’abonnement indisponible',
     body: 'Vérifiez votre abonnement et sa date d’expiration dans Mon compte. Une fois l’accès rétabli, renvoyez le message ou choisissez un modèle disponible.'

@@ -174,11 +174,16 @@ test('without a cache root, team or identity the cache is off', () => {
   }
 })
 
-test('the signer hands cache-signed binaries to osx-sign as ignored and still seals everything else', async () => {
+test('the cached signer excludes the vendor bundle and still requests the outer seal', async () => {
   const f = fixture()
   try {
     const loose = f.put('Resources/agent-payload/venv/lib/_core.so', machO('a'))
     const framework = f.put('Frameworks/X.framework/Versions/A/X', machO('fw'))
+    const driverRoot = 'Resources/agent-payload/tools/cua-driver-0.52.0-darwin-x64/CuaDriver.app'
+    const driver = f.put(`${driverRoot}/Contents/MacOS/cua-driver`, machO('vendor'))
+    const driverHelper = f.put(`${driverRoot}/Contents/Frameworks/Driver.framework/Versions/A/Driver`, machO('helper'))
+    const driverBundle = path.join(f.app, 'Contents', driverRoot)
+    const unrelated = f.put('Resources/other/CuaDriver.app/Contents/MacOS/cua-driver', machO('unrelated'))
     const policyIgnored = f.put('Resources/policy.so', machO('policy'))
     const inheritedIgnored = f.put('Resources/inherited.so', machO('inherited'))
     const keychain = path.join(f.root, 'release.keychain-db')
@@ -188,6 +193,10 @@ test('the signer hands cache-signed binaries to osx-sign as ignored and still se
       expect(opts.ignore(loose)).toBe(true)
       expect(opts.ignore(policyIgnored)).toBe(true)
       expect(opts.ignore(inheritedIgnored)).toBe(true)
+      expect(opts.ignore(driverBundle)).toBe(true)
+      expect(opts.ignore(driver)).toBe(true)
+      expect(opts.ignore(driverHelper)).toBe(true)
+      expect(opts.ignore(unrelated)).toBe(false)
       expect(opts.ignore(framework)).toBe(false)
       expect(opts.ignore(f.app)).toBe(false)
       expect(opts.identity).toBe(f.opts.identity)

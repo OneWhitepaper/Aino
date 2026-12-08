@@ -253,7 +253,7 @@ def staged_candidate(tmp_path, r2_server, https_origin, request):
     r2_server.requests.clear()
     manifest = assemble(fetched, tag, commit, base, tmp_path / 'release-candidates.json',
                         smoke_results=SMOKE_RESULTS, release_epoch=epoch, archive=attempt,
-                        lanes=lane_set.NAMES)
+                        lanes=set(lane_set.NAMES) - {"windows-nsis-x64"})
     assert manifest['archive'] == attempt and manifest['tag'] == tag
     assert {row['platform'] + '/' + row['arch'] for row in manifest['packages']} == {
         'windows/x64', 'windows/arm64', 'macos/x64', 'macos/arm64', 'termux/aarch64'}
@@ -306,13 +306,13 @@ def test_assemble_rejects_missing_and_changed_receipts(tmp_path, staged_candidat
     with pytest.raises(ValueError, match='handoff'):
         assemble(fetched, tag, commit, base, tmp_path / 'missing.json',
                  smoke_results=SMOKE_RESULTS, release_epoch=RELEASE_EPOCH, archive=manifest['archive'],
-                 lanes=lane_set.NAMES)
+                 lanes=set(lane_set.NAMES) - {"windows-nsis-x64"})
     receipt.write_bytes(original)
     (fetched / 'metadata-windows-x64.json').write_text('{}', encoding='utf-8')
     with pytest.raises(ValueError, match='digest'):
         assemble(fetched, tag, commit, base, tmp_path / 'changed.json',
                  smoke_results=SMOKE_RESULTS, release_epoch=RELEASE_EPOCH, archive=manifest['archive'],
-                 lanes=lane_set.NAMES)
+                 lanes=set(lane_set.NAMES) - {"windows-nsis-x64"})
 
 
 def test_publish_rejects_a_universal_bundle_whose_identity_differs_from_its_packages(
@@ -444,6 +444,23 @@ def test_promote_writes_the_stable_mac_feed_from_the_attempt_archive(tmp_path, m
     assert '-mac-x64.dmg' not in page
     feed = hermes_yaml.safe_load(r2_server.store['releases/darwin/stable/stable-mac.yml'][0].decode())
     assert [entry['url'].rsplit('/', 1)[1] for entry in feed['files']] == [name for name in mac_packages if name.endswith('-mac-arm64.zip')]
+
+
+def test_embedded_descriptor_is_the_stable_feed_promotion_publishes(tmp_path, monkeypatch, r2_server, https_origin,
+                                                                    staged_candidate):
+    """A sideload MSIX embeds (uap13:AutoUpdate) the descriptor its stable promotion publishes."""
+    import urllib.request
+
+    manifest, _, base = staged_candidate
+    monkeypatch.setattr(urllib.request, 'urlopen', https_origin.opener)
+    artifacts.promote(manifest, tmp_path / 'promote', base)
+    windows = next(row for row in manifest['packages'] if row['platform'] == 'windows')
+    bundle = next(item['path'] for item in manifest['files'] if item['url'] == windows['artifact']['url'])
+    embedded = tmp_path / 'Update.appinstaller'
+    artifacts.write_embedded_appinstaller(embedded, tag=manifest['tag'], archive=manifest['archive'], bundle=bundle,
+                                          identity=windows['identity'], publisher=windows['publisher'],
+                                          version=windows['version'], public_base=base + '/')
+    assert embedded.read_bytes() == r2_server.store['releases/win32/stable/stable.appinstaller'][0]
 
 
 def test_promote_refuses_when_one_macos_arch_is_missing(tmp_path, monkeypatch, r2_server, https_origin, staged_candidate):

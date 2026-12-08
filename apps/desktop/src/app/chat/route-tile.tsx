@@ -19,6 +19,7 @@ import {
   ARTIFACTS_ROUTE,
   CAPABILITIES_ROUTE,
   contributedRoutes,
+  INBOX_ROUTE,
   MESSAGING_ROUTE,
   PROFILES_ROUTE,
   ROUTES_AREA
@@ -30,16 +31,15 @@ const CapabilitiesView = lazy(async () => ({ default: (await import('../capabili
 const MessagingView = lazy(async () => ({ default: (await import('../messaging')).MessagingView }))
 const ArtifactsView = lazy(async () => ({ default: (await import('../artifacts')).ArtifactsView }))
 const ProfilesView = lazy(async () => ({ default: (await import('../profiles')).ProfilesView }))
+const InboxView = lazy(async () => ({ default: (await import('../inbox')).InboxView }))
 
 // Built-in page views + their pane titles, keyed by route.
-const BUILTIN_PAGES: Record<
-  string,
-  { render: () => ReactNode; titleKey: 'artifacts' | 'capabilities' | 'messaging' | 'profiles' }
-> = {
-  [ARTIFACTS_ROUTE]: { render: () => <ArtifactsView />, titleKey: 'artifacts' },
-  [MESSAGING_ROUTE]: { render: () => <MessagingView />, titleKey: 'messaging' },
-  [CAPABILITIES_ROUTE]: { render: () => <CapabilitiesView />, titleKey: 'capabilities' },
-  [PROFILES_ROUTE]: { render: () => <ProfilesView />, titleKey: 'profiles' }
+const BUILTIN_PAGES: Record<string, { render: () => ReactNode; title: () => string }> = {
+  [ARTIFACTS_ROUTE]: { render: () => <ArtifactsView />, title: () => translateNow('ui.routes.artifacts') },
+  [MESSAGING_ROUTE]: { render: () => <MessagingView />, title: () => translateNow('ui.routes.messaging') },
+  [CAPABILITIES_ROUTE]: { render: () => <CapabilitiesView />, title: () => translateNow('ui.routes.capabilities') },
+  [PROFILES_ROUTE]: { render: () => <ProfilesView />, title: () => translateNow('sidebar.nav.profiles') },
+  [INBOX_ROUTE]: { render: () => <InboxView />, title: () => translateNow('inbox.title') }
 }
 
 /** Humanize a route path into a tab title: `/my-atlas` → `My Atlas`. */
@@ -55,7 +55,7 @@ const humanizePath = (path: string): string =>
  *  else a humanized path — never the internal `${source}:${id}` key. */
 export function routeTitle(path: string): string {
   if (BUILTIN_PAGES[path]) {
-    return translateNow(`ui.routes.${BUILTIN_PAGES[path].titleKey}`)
+    return BUILTIN_PAGES[path].title()
   }
 
   return contributedRoutes().find(r => r.path === path)?.title ?? humanizePath(path)

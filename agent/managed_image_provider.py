@@ -9,13 +9,17 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime
+import logging
 import re
 from uuid import NAMESPACE_OID, uuid4, uuid5
 
 from agent.image_gen_provider import DEFAULT_ASPECT_RATIO, error_response, resolve_aspect_ratio
-from agent.managed_inference_errors import ManagedOperationUnknown, raise_managed_operation_error
+from agent.managed_inference_errors import (
+    ManagedOperationUnknown, managed_credential_rejection, managed_failure_message, raise_managed_operation_error,
+)
 
 
+logger = logging.getLogger(__name__)
 _image_binding = ContextVar("managed_image_binding_resolver", default=None)
 
 
@@ -60,6 +64,15 @@ def notify_image_credential_rejection(owner_user_id, credential_version):
 
 class UnsupportedImageQuality(ValueError):
     pass
+
+
+class ImageServiceError(RuntimeError):
+    """The image endpoint sent a structured error, not a lost connection."""
+
+    def __init__(self, status: int, request_id: str):
+        super().__init__(status)
+        self.status = status
+        self.request_id = request_id
 
 
 class ManagedImageGenMixin:
@@ -146,8 +159,6 @@ class ManagedImageGenMixin:
         return client.with_options(max_retries=0, timeout=300.0)
 
     def _api_failure(self, exc, verb):
-        from agent.managed_inference_errors import managed_credential_rejection
-
         if rejected := managed_credential_rejection(exc):
             notify_image_credential_rejection(*rejected)
         body = getattr(exc, "body", None)
@@ -155,6 +166,12 @@ class ManagedImageGenMixin:
         if isinstance(detail, dict) and detail.get("code") == "DESKTOP_OPERATION_UNKNOWN":
             raise ManagedOperationUnknown() from exc
         status = getattr(exc, "status_code", None)
+        message = detail.get("message") if isinstance(detail, dict) else None
+        if isinstance(status, int) and 500 <= status < 600 and isinstance(message, str) and message.strip():
+            request_id = exc.response.headers.get("x-request-id", "")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", request_id):
+                request_id = ""
+            raise ImageServiceError(status, request_id) from exc
         if status not in (400, 429):
             raise_managed_operation_error(exc, managed=True)
         if status == 400 and verb == "editing":
@@ -176,6 +193,11 @@ class ManagedImageGenMixin:
             return error_response(error=message, error_type=kind, provider="aino",
                                   prompt=prompt, aspect_ratio=aspect)
 
+        def terminal_failure(reason):
+            result = fail(managed_failure_message(reason), reason)
+            result.update(failure_reason=reason, failure_retryable=False)
+            return result
+
         try:
             size = self._size(size, aspect)
         except ValueError:
@@ -193,15 +215,23 @@ class ManagedImageGenMixin:
             with managed_operation_scope("image:" + str(uuid4())):
                 result = super().generate(prompt, aspect, image_url=image_url,
                                           reference_image_urls=reference_image_urls, size=size)
-                if (not result.get("success") and result.get("error_type") in {"empty_response", "io_error"}
-                        and managed_operation_dispatched()):
-                    raise ManagedOperationUnknown()
+                if not result.get("success") and managed_operation_dispatched():
+                    if result.get("error_type") == "empty_response":
+                        raise ManagedOperationUnknown()
+                    if result.get("error_type") == "io_error":
+                        # The source read happens before dispatch; this IO failure is saving returned data.
+                        return terminal_failure("managed_image_delivery_error")
                 return result
         except UnsupportedImageQuality:
             return fail("当前生图模型不支持所选画质，请在设置 → 模型 → 图像生成中重新选择。", "quality_unsupported")
-        except ManagedOperationUnknown as exc:
-            result = fail(str(exc), "managed_operation_unknown")
-            result.update(failure_reason="managed_operation_unknown", failure_retryable=False)
+        except ImageServiceError as exc:
+            logger.warning("Aino image service returned HTTP %d (request ID: %s)", exc.status, exc.request_id or "unavailable")
+            result = terminal_failure("managed_image_service_error")
+            result["status_code"] = exc.status
+            if exc.request_id:
+                result["request_id"] = exc.request_id
             return result
+        except ManagedOperationUnknown:
+            return terminal_failure("managed_operation_unknown")
         except RuntimeError:
             return fail("Aino 生图授权已改变，请重新发送消息后再试。", "auth_required")

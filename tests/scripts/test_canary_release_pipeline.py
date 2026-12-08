@@ -93,7 +93,7 @@ def test_the_claim_message_carries_the_canary_lanes_and_green_policy():
     assert claim["lanes"] == frozenset(narrow) and claim["require_green"] is False
     # A canary is its own app identity: no claim may ask for the signed-package upgrade arms.
     with pytest.raises(ValueError, match="cannot run upgrade"):
-        stable.check_claim(env, _git(message=claim_message(lanes=sorted(lane_set.NAMES))))
+        stable.check_claim(env, _git(message=claim_message(lanes=sorted(set(lane_set.NAMES) - {"windows-nsis-x64"}))))
     for bad in (claim_message(requireGreen=None), claim_message(requireGreen="no"),
                 claim_message(version="1.2.4"), claim_message(commit="c" * 40),
                 claim_message(kind="stable"), claim_message(lanesRevision=1),
@@ -230,7 +230,7 @@ def test_the_canary_gate_expects_its_own_publication_job():
     assert stable.gate_expectations(required, lane_set.CANARY, "canary") == {
         "acceptance": "success", "publish-docker": "success",
         "publish-bundles": "skipped", "publish-canary": "success"}
-    assert stable.gate_expectations(required, lane_set.NAMES, "stable") == {
+    assert stable.gate_expectations(required, set(lane_set.NAMES) - {"windows-nsis-x64"}, "stable") == {
         "acceptance": "success", "publish-docker": "success",
         "publish-bundles": "success", "publish-canary": "skipped"}
     canary_needs = {"acceptance": {"result": "success"}, "publish-docker": {"result": "success"},

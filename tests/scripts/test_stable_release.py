@@ -22,6 +22,7 @@ from scripts.releases.stable import (
 )
 from scripts.releases.versioning import tag_record
 
+TRADITIONAL_LANES = tuple(name for name in lane_set.NAMES if name != "windows-nsis-x64")
 BASE = "https://releases.example"
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -84,7 +85,7 @@ def test_gate_requires_every_success_including_real_cli(tmp_path):
 
 @pytest.mark.parametrize("lanes", [
     lane_set.select(without=lane_set.BUNDLES),
-    lane_set.select(without=lane_set.NAMES[6:]),
+    lane_set.select(without=TRADITIONAL_LANES[6:]),
     lane_set.select(only=["windows", "docker"]),
     lane_set.select(only=[]),
 ])
@@ -106,7 +107,7 @@ def test_gate_requires_every_lane_removed_job_to_have_skipped(tmp_path, lanes):
     ran = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", check=False)
     assert ran.returncode != 0 and f"{removed}=success (expected skipped)" in ran.stderr
     env["RELEASE_NEEDS"] = json.dumps(needs)
-    env["LANES"] = json.dumps(lane_set.flags(lane_set.NAMES))
+    env["LANES"] = json.dumps(lane_set.flags(TRADITIONAL_LANES))
     assert subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, check=False).returncode != 0
     del env["LANES"]
     missing = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", check=False)
@@ -551,13 +552,13 @@ def test_a_default_claim_builds_no_macos_intel_or_termux_and_lanes_restore_them(
 
     # A stable release never runs the canary or commit publication jobs.
     off = {"candidates-darwin-x64", "transitions-darwin-x64", "macos-packaged-x64", "candidates-termux", "termux-checks", "candidates-linux-x64", "candidates-linux-arm64",
-           "publish-canary", "publish-commit"}
+           "publish-canary", "publish-commit", "candidates-win32-nsis-x64"}
     required = ["admit", *lane_set.JOB_LANES]
     default = stable.gate_expectations(required, lane_set.DEFAULT)
     assert {name for name, result in default.items() if result == "skipped"} == off
-    everything = stable.gate_expectations(required, lane_set.NAMES)
+    everything = stable.gate_expectations(required, TRADITIONAL_LANES)
     assert {name for name, result in everything.items() if result == "skipped"} == {
-        "publish-canary", "publish-commit"}
+        "publish-canary", "publish-commit", "candidates-win32-nsis-x64"}
     # A lane that is off removes its jobs even when its test lane is on.
     assert stable.gate_expectations(["candidates-termux", "termux-checks"],
                                     lane_set.select(without=["termux"])) == \
@@ -1048,13 +1049,13 @@ WINDOWS_VERSION = "2026.5761.123.0"
 RELEASE_EPOCH = 1_787_965_323
 
 
-def _calls(lanes=lane_set.NAMES):
+def _calls(lanes=TRADITIONAL_LANES):
     """The candidate calls' results: success for each the claim built, skipped for the rest."""
     runs = lane_set.jobs_to_run(lanes)
     return {call: {"result": "success" if runs[call] else "skipped"} for call in lane_set.CANDIDATE_CALLS}
 
 
-def _fake_stable_context(*, lanes=lane_set.NAMES):
+def _fake_stable_context(*, lanes=TRADITIONAL_LANES):
     def context(env):
         return "v1.2.3", RECEIPT_COMMIT, {"claim_tag": ATTEMPT, "claim_object": "0" * 40,
                                           "claim_epoch": RELEASE_EPOCH, "lanes": frozenset(lanes)}
@@ -1326,12 +1327,12 @@ def test_gate_excuses_an_upgrade_arm_only_for_its_planners_no_baseline_output():
     needs = {name: {"result": "skipped"} for name in PACKAGED_BY}
     needs.update({name: {"result": "success", "outputs": {"baseline": "none"}}
                   for name in PACKAGED_BY.values()})
-    require_gate(needs, required, lanes=lane_set.NAMES)
+    require_gate(needs, required, lanes=TRADITIONAL_LANES)
     for packaged, planner in PACKAGED_BY.items():
         for planned in ({"result": "success", "outputs": {"baseline": "published"}},
                         {"result": "success"}, {"result": "failure", "outputs": {"baseline": "none"}}):
             with pytest.raises(ValueError, match=packaged):
-                require_gate({**needs, planner: planned}, required, lanes=lane_set.NAMES)
+                require_gate({**needs, planner: planned}, required, lanes=TRADITIONAL_LANES)
 
 
 def test_candidate_manifest_needs_every_call_and_stages_the_archive_manifest(
@@ -1388,7 +1389,7 @@ def test_a_claim_without_the_smoke_lane_records_skipped_smokes_never_passed(
     _stage_windows_handoff(built, "arm64")
     _stage_universal_bundle(built)
     _stage_termux_handoff(built)
-    monkeypatch.setattr(stable, "stable_context", _fake_stable_context(lanes=lane_set.select(only=lane_set.NAMES, without=["smoke"])))
+    monkeypatch.setattr(stable, "stable_context", _fake_stable_context(lanes=lane_set.select(only=TRADITIONAL_LANES, without=["smoke"])))
     calls = _calls()
     env = {**_receipt_env(tmp_path, https_origin.base), "RELEASE_NEEDS": json.dumps(calls)}
     # A build call that failed still leaves no manifest, even with the smokes off.

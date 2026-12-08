@@ -20,7 +20,7 @@ class _Provider(DelegationProvider):
 
 
 def test_name_is_not_a_provider_parameter_or_a_replacement_goal():
-    from tools.delegate_tool_routes import _route_one
+    from agent.subagents.routes import _route_one
     from tools.delegate_tool_tasks import _normalize_task_list
 
     goal = "Read the source and verify the original account boundary."
@@ -41,9 +41,9 @@ def test_name_is_not_a_provider_parameter_or_a_replacement_goal():
 
 
 def test_named_child_keeps_name_and_identity_in_events_roster_and_result(monkeypatch):
-    from tools import delegate_tool as dt
-    from tools import delegate_tool_registry as registry
-    from tools.delegate_tool_child_run import _SchemaOutcome, _build_result_entry, _fabricated_entry, _register_child
+    from agent.subagents import spawn as dt
+    from agent.subagents import registry
+    from agent.subagents.child_run import _SchemaOutcome, _build_result_entry, _fabricated_entry, _register_child
     from tui_gateway.contracts.events import SubagentEventPayload
     from tui_gateway.contracts.profiles_vault_complete_foreign_subagents import SubagentSnapshot
     from tui_gateway.methods_subagents import _live_work_owners

@@ -24,6 +24,7 @@ import {
   hasUnresolvedToolCall,
   textPart
 } from '@/lib/chat-messages'
+import { isManagedTerminalOperation } from '@/lib/error-surface'
 import type { ConfirmRequest } from '@/store/confirm'
 
 import {
@@ -597,6 +598,14 @@ export function planReload(messages: ChatMessage[], parentId: null | string): nu
 
   if (!userMessage || !text.trim()) {
     return null
+  }
+
+  // Refresh can target any assistant segment, including a paragraph before
+  // the terminal error card. Check the entire user turn before building a cut.
+  for (let i = userIndex + 1; i < messages.length && messages[i]?.role !== 'user'; i++) {
+    if (isManagedTerminalOperation(messages[i]?.errorSurface?.code)) {
+      return null
+    }
   }
 
   const targetAssistant =

@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { classifyHeader } from './audit-bundle-arch.mjs'
+import { isCuaDriverBundlePath } from './cua-driver-bundle.mjs'
 
 export function thinPayloadBinaries(root, arch) {
   const slice = { arm64: 'arm64', x64: 'x86_64' }[arch]
@@ -13,7 +14,10 @@ export function thinPayloadBinaries(root, arch) {
   const walk = dir => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const file = path.join(dir, entry.name)
-      if (entry.isDirectory()) { walk(file); continue }
+      if (entry.isDirectory()) {
+        if (!isCuaDriverBundlePath(root, file)) walk(file)
+        continue
+      }
       if (!entry.isFile()) continue
       const head = Buffer.alloc(4096)
       const descriptor = fs.openSync(file, 'r')

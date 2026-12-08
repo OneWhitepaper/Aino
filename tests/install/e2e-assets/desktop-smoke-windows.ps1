@@ -199,9 +199,11 @@ function Close-VerifiedDesktop([string]$Exe, [int]$ProcessId = 0) {
     throw 'Verified desktop children did not exit normally; no smoke relaunch attempted'
 }
 
-function Main-Processes([string]$Exe) {
-    # Prevent the function output pipeline from unrolling zero/one process arrays.
-    return ,@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $Exe -and $_.CommandLine -notmatch '(?:^|\s)--type(?:=|\s)' })
+function Main-Processes([string]$Exe, [scriptblock]$Filter = { $true }) {
+    # Filter individual records before returning the array as one pipeline value.
+    return ,@(Get-CimInstance Win32_Process | Where-Object {
+        $_.ExecutablePath -and $_.ExecutablePath -ieq $Exe -and $_.CommandLine -notmatch '(?:^|\s)--type(?:=|\s)'
+    } | Where-Object -FilterScript $Filter)
 }
 
 function Remove-DesktopJourneyPackage([string]$Identity) {

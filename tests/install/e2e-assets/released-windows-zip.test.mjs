@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
+import childProcess from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 import { extractReleasedWindowsZip, stageReleasedWindowsZip } from './released-windows-zip.mjs'
 
@@ -188,4 +193,145 @@ test('an invalid download response removes the archive without exposing an execu
       assert.deepEqual(fs.readdirSync(directory), [])
     } finally { globalThis.fetch = original }
   })
+})
+
+const historical = {
+  x64: { id: 13944292349, size: 2614689755, sha256: 'e700e23e1c1b866278dd80a2c0addecc9bf0633eb84970a318adee4ae30178ad', publicSize: 2614689583 },
+  arm64: { id: 13945078091, size: 1730269559, sha256: '0f51548ac47c3a1a1552f0ba4418dd0e53bd3113a970c2276779a401c4098343', publicSize: 1730269383 },
+}
+
+// Keep Python, disk admission and the public range downloader real; replace only gh and the network.
+async function githubTransport(arch, scenario, work) {
+  const pin = historical[arch]
+  const original = { execFile: childProcess.execFile, spawn: childProcess.spawn, fetch: globalThis.fetch,
+    candidate: process.env.AINO_PRIVATE_CANDIDATE, token: process.env.GH_TOKEN }
+  const run = promisify(original.execFile)
+  const requests = [], commands = []
+  const failure = () => Object.assign(new Error('GitHub request failed'), {
+    code: 1, stdout: '', stderr: scenario.stderr ?? `gh: Request failed (HTTP ${scenario.status})\n`,
+  })
+  const metadata = { id: pin.id, name: `aino-unverified-windows-${arch}-${commit}`, expired: false,
+    size_in_bytes: pin.size, digest: `sha256:${pin.sha256}`, workflow_run: { id: 43212669445, head_sha: commit },
+    ...scenario.metadata }
+  childProcess.execFile = (...args) => original.execFile(...args)
+  childProcess.execFile[promisify.custom] = async (file, args, options) => {
+    if (file !== 'gh') return run(file, args, options)
+    const route = args.at(-1)
+    commands.push(route)
+    if (route === `repos/OneWhitepaper/Aino/actions/artifacts/${pin.id}`) {
+      if (scenario.phase === 'metadata') throw failure()
+      return { stdout: JSON.stringify(metadata), stderr: '' }
+    }
+    assert.equal(route, 'repos/OneWhitepaper/Aino/actions/runs/43212669445')
+    if (scenario.phase === 'run') throw failure()
+    return { stdout: JSON.stringify({ id: 43212669445, head_sha: commit, status: 'completed' }), stderr: '' }
+  }
+  childProcess.spawn = (file, args) => {
+    assert.equal(file, 'gh')
+    const route = args.at(-1)
+    assert.equal(route, `repos/OneWhitepaper/Aino/actions/artifacts/${pin.id}/zip`)
+    commands.push(route)
+    const child = new EventEmitter()
+    child.stdout = new PassThrough()
+    child.stderr = new PassThrough()
+    child.kill = () => true
+    queueMicrotask(() => {
+      child.stderr.end(scenario.phase === 'download' ? failure().stderr : '')
+      child.stdout.end('not the pinned wrapper')
+      setImmediate(() => child.emit('close', scenario.phase === 'download' ? 1 : 0))
+    })
+    return child
+  }
+  globalThis.fetch = async (url, options) => {
+    const headers = new Headers(options.headers)
+    assert.equal(headers.has('authorization'), false)
+    assert.equal(headers.has('proxy-authorization'), false)
+    assert.equal(String(url).includes('synthetic-test-token'), false)
+    requests.push(String(url))
+    const range = options.headers.Range.replace('=', ' ')
+    // A correct production size reaches Content-Length validation; a changed pin fails earlier.
+    return new Response('', { status: 206, headers: {
+      'Content-Range': `${range}/${pin.publicSize}`, 'Content-Length': '0',
+    } })
+  }
+  process.env.AINO_PRIVATE_CANDIDATE = scenario.ordinary ? 'false' : 'true'
+  process.env.GH_TOKEN = 'synthetic-test-token'
+  syncBuiltinESMExports()
+  try {
+    const module = await import(`./released-windows-zip.mjs?transport=${crypto.randomUUID()}`)
+    await work(module.stageReleasedWindowsZip, requests, commands)
+  } finally {
+    childProcess.execFile = original.execFile
+    childProcess.spawn = original.spawn
+    globalThis.fetch = original.fetch
+    for (const [key, value] of [['AINO_PRIVATE_CANDIDATE', original.candidate], ['GH_TOKEN', original.token]]) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    syncBuiltinESMExports()
+  }
+}
+
+for (const arch of ['x64', 'arm64']) {
+  for (const scenario of [
+    { phase: 'metadata', status: 404 }, { phase: 'metadata', status: 410 },
+    { metadata: { expired: true } },
+    { phase: 'download', status: 404 }, { phase: 'download', status: 410 },
+  ]) {
+    test(`${arch} candidate uses the pinned public ZIP when GitHub ${scenario.phase ?? 'metadata'} is ${scenario.status ?? 'expired'}`, async () => {
+      await temporary(directory => githubTransport(arch, scenario, async (stage, requests) => {
+        await assert.rejects(stage({ arch, out: directory, python }), /Range Content-Length does not match/)
+        assert.ok(requests.length > 0)
+        assert.ok(requests.every(url => url === `https://petoi.cn/releases/tag/v0.1.5/AinoBundled-0.1.5-win-${arch}.zip`))
+        assert.deepEqual(fs.readdirSync(directory), [])
+      }))
+    })
+  }
+}
+
+for (const phase of ['metadata', 'run', 'download']) {
+  for (const status of [401, 403, 500, undefined]) {
+    test(`candidate keeps ${phase} ${status ?? 'unknown network failure'} fatal without a public fallback`, async () => {
+      await temporary(directory => githubTransport('x64', { phase, status,
+        ...(status === undefined ? { stderr: 'gh: dial tcp: connection reset\n' } : {}) }, async (stage, requests) => {
+        await assert.rejects(stage({ arch: 'x64', out: directory, python }), /GitHub request failed|GitHub artifact download failed/)
+        assert.deepEqual(requests, [])
+        assert.deepEqual(fs.readdirSync(directory), [])
+      }))
+    })
+  }
+}
+
+test('a missing workflow run cannot authorize an artifact fallback', async () => {
+  await temporary(directory => githubTransport('x64', { phase: 'run', status: 404 }, async (stage, requests) => {
+    await assert.rejects(stage({ arch: 'x64', out: directory, python }), /GitHub request failed/)
+    assert.deepEqual(requests, [])
+    assert.deepEqual(fs.readdirSync(directory), [])
+  }))
+})
+
+test('changed artifact provenance and bad wrapper bytes never downgrade to the public ZIP', async () => {
+  for (const metadata of [{ id: 1 }, { name: 'foreign' }, { digest: 'sha256:' + 'f'.repeat(64) },
+    { size_in_bytes: 1 }, { expired: 'true' }, { expired: true, name: 'foreign' }]) {
+    await temporary(directory => githubTransport('x64', { metadata }, async (stage, requests) => {
+      await assert.rejects(stage({ arch: 'x64', out: directory, python }), /metadata differs/)
+      assert.deepEqual(requests, [])
+      assert.deepEqual(fs.readdirSync(directory), [])
+    }))
+  }
+  await temporary(directory => githubTransport('x64', {}, async (stage, requests) => {
+    await assert.rejects(stage({ arch: 'x64', out: directory, python }), /size or SHA-256 mismatch/)
+    assert.deepEqual(requests, [])
+    assert.deepEqual(fs.readdirSync(directory), [])
+  }))
+})
+
+test('ordinary staging still goes straight to the pinned public ZIP without GitHub requests', async () => {
+  await temporary(directory => githubTransport('arm64', { ordinary: true }, async (stage, requests, commands) => {
+    await assert.rejects(stage({ arch: 'arm64', out: directory, python }), /Range Content-Length does not match/)
+    assert.deepEqual(commands, [])
+    assert.ok(requests.length > 0)
+    assert.ok(requests.every(url => url === 'https://petoi.cn/releases/tag/v0.1.5/AinoBundled-0.1.5-win-arm64.zip'))
+    assert.deepEqual(fs.readdirSync(directory), [])
+  }))
 })

@@ -43,13 +43,14 @@ _pairings: dict[str, _Pairing] = {}
 
 def _entry(platform: str):
     from hermes_cli.web_server_messaging import _messaging_platform_catalog
+    from hermes_cli.messaging_qr.resolution import onboarding_callbacks
     from gateway.platform_registry import platform_registry
 
     _messaging_platform_catalog()  # Discovery and registration run in the request's profile.
-    entry = platform_registry.get(platform)
-    if entry is None or not all((entry.onboarding_start, entry.onboarding_poll, entry.onboarding_apply)):
+    callbacks = onboarding_callbacks(platform_registry.get(platform))
+    if callbacks is None:
         raise HTTPException(404, "QR setup is unavailable for this platform.")
-    return entry
+    return callbacks
 
 
 def _home() -> str:

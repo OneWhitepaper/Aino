@@ -18,8 +18,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type * as SessionStore from '@/store/session'
 import type { ProfileInfo } from '@/types/hermes'
-
 vi.mock('@/app/chat/session-view', async () => {
   const { atom } = await import('nanostores')
 
@@ -43,12 +43,14 @@ vi.mock('@/contrib/events', () => ({ onGatewayEvent: vi.fn() }))
 vi.mock('@/hermes', () => ({ deleteProfile: vi.fn(), getLogs: vi.fn(), getStatus: vi.fn(), hermesApi: vi.fn() }))
 vi.mock('@/store/notifications', () => ({ notify: vi.fn(), notifyError: vi.fn() }))
 vi.mock('@/store/system-actions', () => ({ runGatewayRestart: vi.fn() }))
-vi.mock('@/store/session', async () => {
+vi.mock('@/store/session', async importOriginal => {
+  const actual = await importOriginal<typeof SessionStore>()
   const { atom } = await import('nanostores')
 
   type LineageRow = { _lineage_root_id?: null | string; id: string }
 
   return {
+    ...actual,
     $activeSessionId: atom(null),
     $connection: atom(null),
     $cronSessions: atom([]),
@@ -104,6 +106,9 @@ vi.mock('@/store/profile', async () => {
 
   return {
     $activeGatewayProfile: atom('ops'),
+    $newChatRoute: atom(null),
+    $newChatProfile: atom(null),
+    $newChatConnectionId: atom(null),
     $gatewaySwapTarget: atom(null),
     $hydrationSyncProfile: atom(null),
     $profiles: profiles,

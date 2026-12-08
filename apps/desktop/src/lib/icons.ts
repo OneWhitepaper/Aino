@@ -3,9 +3,11 @@ import {
   IconEar as Ear,
   IconEarOff as EarOff,
   IconPlayerEjectFilled as Eject,
+  IconFlame as Flame,
   IconGitBranch as GitBranch,
   IconGitFork as GitFork,
   IconPaw as PawPrint,
+  IconSnowflake as Snowflake,
   IconChartDots3 as Starmap
 } from '@tabler/icons-react'
 import { createElement, forwardRef } from 'react'
@@ -235,7 +237,7 @@ export const ZapFilled = designIcon('LightningFilled')
 export const ZoomIn = designIcon('ZoomIn')
 export const ZoomOut = designIcon('ZoomOut')
 
-export { Ear, EarOff, Eject, GitBranch, GitFork, PawPrint, Starmap }
+export { Ear, EarOff, Eject, Flame, GitBranch, GitFork, PawPrint, Snowflake, Starmap }
 export const GitBranchIcon = GitBranch
 export const GitForkIcon = GitFork
 export type { IconComponent }

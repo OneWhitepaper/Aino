@@ -112,13 +112,13 @@ def _connector_params(rid, params, model):
 
 
 def _session_connector_gate(rid, session, action, *, hosted=True):
-    import model_tools
+    from tools import toolsets
     from tools.connectors import connectors_available
 
     agent = session.get("agent")
     enabled = agent.enabled_toolsets if agent is not None else _load_enabled_toolsets(_resolve_agent_platform(_session_source(session)))
     disabled = agent.disabled_toolsets if agent is not None else None
-    if ("manage_connections" not in model_tools._select_tool_names(enabled, disabled, quiet_mode=True)
+    if ("manage_connections" not in toolsets._select_tool_names(enabled, disabled, quiet_mode=True)
             or hosted and not connectors_available()):
         if action == "status":
             return enabled, disabled, _ok(rid, {"available": False, "connectors": []})
@@ -130,7 +130,7 @@ def _session_connector_gate(rid, session, action, *, hosted=True):
 
 def _session_connector_rpc(rid, request, session, action):
     import json
-    import model_tools
+    from tools import calls as call_path
     import uuid
 
     from tools.connectors import live
@@ -164,7 +164,7 @@ def _session_connector_rpc(rid, request, session, action):
                 for name in request.connectors):
             return _connector_rpc_error(rid, *_refusals().UNKNOWN_TARGET_REFUSAL)
         return _reissue(rid, operation, args)
-    raw = model_tools.handle_function_call(
+    raw = call_path.handle_function_call(
         "manage_connections",
         args,
         task_id=session["session_key"],

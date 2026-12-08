@@ -198,7 +198,8 @@ export const arChrome = {
       cron: 'المهام المجدولة',
       profiles: 'إدارة الروبوتات',
 
-      skills: 'المهارات'
+      skills: 'المهارات',
+      inbox: 'صندوق الوارد'
     },
     searchAria: 'البحث في الجلسات',
     searchPlaceholder: 'البحث في الجلسات...',
@@ -477,6 +478,12 @@ export const arChrome = {
       closeCommandCenter: 'إغلاق مركز الأوامر',
       openCommandCenter: 'فتح مركز الأوامر',
       showTerminal: 'إظهار الطرفية',
+      promptCacheLive: 'الذاكرة المؤقتة نشطة',
+      promptCacheCold: 'الذاكرة المؤقتة باردة',
+      promptCacheLiveTitle: until =>
+        `تبقى ذاكرة الموجّه المؤقتة نشطة حتى ${until} — رسالتك التالية تعيد استخدامها فتكلّف أقل وتبدأ أسرع`,
+      promptCacheColdTitle: 'ذاكرة الموجّه المؤقتة باردة — رسالتك التالية ستعيد معالجة الموجّه كاملًا بالسعر الكامل',
+      togglePromptCache: 'ذاكرة الموجّه المؤقتة',
       hideTerminal: 'إخفاء الطرفية',
       gateway: 'البوابة',
       backend: 'الخلفية',

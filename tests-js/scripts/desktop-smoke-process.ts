@@ -94,13 +94,7 @@ export function reusedDesktopBuildCommit(root: string, origin: 'source' | 'bundl
 
 const bundleEnvSchema = z.record(z.string(), z.string().nullable())
 
-/** The baked runtime defaults/clears of a bundled artifact, recorded in the
- * install stamp so the smoke driver can predict the app's resolved Hermes home
- * without reimplementing the banner. Absent for artifacts built before the
- * stamp carried it, and for source checkpoints. */
-export function readBundledBundleEnv(root: string): Record<string, string | null> | undefined {
-  const stampPath = path.join(root, '..', 'install-stamp.json')
-
+export function readBundledBundleEnvFromStamp(stampPath: string): Record<string, string | null> | undefined {
   // Absent for source checkpoints and artifacts built before the stamp carried
   // bundleEnv; treat as "no baked env" and fall back to the pinned home.
   if (!fs.existsSync(stampPath)) {
@@ -160,6 +154,15 @@ print(json.dumps(dict(processes=processes, listeners=listeners)))`
     throw new Error(`OS process/listener snapshot failed (port=${port}, python=${python}): ${String(error)}`, { cause: error })
   }
 }
+
+/** The baked runtime defaults/clears of a bundled artifact, recorded in the
+ * install stamp so the smoke driver can predict the app's resolved Hermes home
+ * without reimplementing the banner. Absent for artifacts built before the
+ * stamp carried it, and for source checkpoints. */
+export function readBundledBundleEnv(root: string): Record<string, string | null> | undefined {
+  return readBundledBundleEnvFromStamp(path.join(root, '..', 'install-stamp.json'))
+}
+
 
 export function readNativeProcesses(): NativeProcess[] {
   if (process.platform === 'win32') {

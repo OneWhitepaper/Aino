@@ -5,17 +5,19 @@ busy-submit handling. Bodies are rebound onto server.py's globals at install tim
 from __future__ import annotations
 
 import contextlib
+import json
 import os
+
+from session_rules.turns import tool_call_id_variants as _ac_call_ids
+from session_rules.turns import tool_result_id_variants as _ac_result_ids
+from tools.deferral import normalize_tool_call_entries as _ac_bridge_entries
 
 from .method_ctx import bind_module
 
 # A concluded turn (success, handled error, interrupt) clears its durable marker (turn_marker.py) in _run_prompt_submit's
 # finally; only a process death leaves it behind, so a marker at session.resume proves the turn never finished AND the
-# client never saw a terminal frame. Fresh: re-submit automatically (as the messaging gateway does). Stale: clear it
-# and let the partial transcript speak.
-# If the interruption is fresh, re-submit the interrupted prompt automatically (the messaging gateway has
-# done this for restart-interrupted sessions since #27856); if it's stale, clear the marker and let the
-# recovered partial transcript speak for itself — the user can ask to continue manually.
+# client never saw a terminal frame. Resume fresh turns only if their tool outcomes permit it; clear stale
+# markers so the user can continue manually.
 _AUTO_CONTINUE_FRESHNESS_MINUTES_DEFAULT = 15
 
 
@@ -55,16 +57,58 @@ def _auto_continue_note(prompt: str) -> str:
             f"finish the task. The interrupted request was:]\n\n{prompt}")
 
 
+def _is_image_call(call: dict) -> bool:
+    function = call.get("function") or {}
+    name = function.get("name")
+    if name == "image_generate":
+        return True
+    if name != "tool_call":
+        return False
+    args = function.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return False
+    calls, _ = _ac_bridge_entries(args) if isinstance(args, dict) else ([], None)
+    return any(entry["name"] == "image_generate" for entry in calls)
+
+
 def _ac_has_terminal_tool_failure(history: list) -> bool:
     """Only the latest user turn can veto recovery; a later explicit request starts fresh."""
-    from agent.tool_result_classification import is_terminal_tool_failure
+    from agent.tool_result_classification import terminal_tool_failure_reason
 
+    answered: set[str] = set()
     for message in reversed(history):
-        if message.get("role") == "user":
-            return False
-        if message.get("role") == "tool" and is_terminal_tool_failure(message):
-            return True
+        role = message.get("role")
+        if role == "user":
+            break
+        if role == "tool":
+            if terminal_tool_failure_reason(message):
+                return True
+            if message.get("effect_disposition") != "unknown":
+                answered.update(_ac_result_ids(message.get("tool_call_id")))
+        elif role == "assistant":
+            if any(_is_image_call(call) and not _ac_call_ids(call) & answered
+                   for call in message.get("tool_calls") or []):
+                # The call row is durable before dispatch. No result does not mean no charge.
+                return True
+            answered.clear()
     return False
+
+
+def _ac_has_unreconciled_tool(session: dict, session_key: str) -> bool:
+    from persistence.conversation.messages import ConversationRequest
+
+    if _ac_has_terminal_tool_failure(session.get("history") or []):
+        return True
+    # The model projection prunes unanswered tool calls to satisfy inference APIs.
+    # Inspect stored rows only when recovering a fresh crash marker.
+    with _session_db(session) as store:
+        if store is None:
+            return False
+        rows = store.messages.read_conversation(session_key, ConversationRequest())
+    return _ac_has_terminal_tool_failure([row.as_openai_message() for row in rows])
 
 
 def _maybe_schedule_auto_continue(sid: str, session: dict, session_key: str) -> dict | None:
@@ -89,15 +133,20 @@ def _maybe_schedule_auto_continue(sid: str, session: dict, session_key: str) -> 
                     "marker is ownership evidence and the owner clears it", session_key,
                     marker.get("writer_pid"), os.getpid())
         return None
-    if _ac_has_terminal_tool_failure(session.get("history") or []):
-        clear_turn_marker(home, session_key)
-        return None
     enabled, freshness_secs, max_attempts = _auto_continue_config()
     age = time.time() - marker["started_at"]
     if not enabled or age > freshness_secs or marker["attempts"] >= max_attempts:
         clear_turn_marker(home, session_key)  # stale/disabled/crash-looping: a manual message continues
         return None
     if session.get("_auto_continue_scheduled"):
+        return None
+    try:
+        unreconciled = _ac_has_unreconciled_tool(session, session_key)
+    except Exception:  # health: allow BLE001 -- fail closed on a crash-recovery read, without failing session resume
+        logger.warning("auto-continue for %s withheld: could not verify tool outcomes", session_key, exc_info=True)
+        return None
+    if unreconciled:
+        clear_turn_marker(home, session_key)
         return None
     session["_auto_continue_scheduled"] = True
     attempt, text = marker["attempts"] + 1, _auto_continue_note(marker["prompt"])

@@ -106,12 +106,12 @@ export function useSlashCompletions(options: {
       requestCompletion<CommandsCatalogLike>(gateway, owner, 'commands.catalog', sessionParams)
     )
       .then(catalog => {
-        filterDesktopCommandsCatalog(catalog, commandDescriptions)
+        filterDesktopCommandsCatalog(catalog, commandDescriptions, sessionId)
       })
       .catch(() => {
         // Next keystroke retries; don't block the composer on a warm-up miss.
       })
-  }, [gateway, epoch, keysFor, sessionParams, commandDescriptions])
+  }, [gateway, epoch, keysFor, sessionParams, commandDescriptions, sessionId])
 
   const fetcher = useCallback(
     async (query: string): Promise<CompletionPayload> => {
@@ -176,7 +176,8 @@ export function useSlashCompletions(options: {
             await cachedSlashCompletion(catalogKey, () =>
               requestCompletion<CommandsCatalogLike>(gateway, owner, 'commands.catalog', sessionParams)
             ),
-            commandDescriptions
+            commandDescriptions,
+            sessionId
           )
 
           // Prefer the categorized layout so the popover renders section headers
@@ -292,7 +293,7 @@ export function useSlashCompletions(options: {
         return { items: [], query }
       }
     },
-    [browseAllSessions, commandDescriptions, gateway, keysFor, sessionParams]
+    [browseAllSessions, commandDescriptions, gateway, keysFor, sessionId, sessionParams]
   )
 
   const toItem = useCallback((entry: CompletionEntry, index: number): Unstable_TriggerItem => {

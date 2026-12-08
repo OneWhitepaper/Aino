@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { MOCK_MODEL_ID, validateMockUrl } from './mock-provider-config.ts'
 import { MOCK_REPLY } from './mock-server.ts'
 
-export type ChatPhase = 'old' | 'new' | 'installed'
+export type ChatPhase = 'old' | 'new' | 'installed' | 'relaunch'
 
 export const idleComposerControlSelector = [
   'button[aria-label="Start voice conversation"]', 'button[aria-label="开始语音对话"]',

@@ -11,8 +11,8 @@ from tui_gateway import server
 @pytest.mark.parametrize('kind', ['async_delegation', 'completion'])
 def test_refused_notification_retains_result_without_spending_attempts(tmp_path, monkeypatch, kind):
     from tests.gateway.test_completion_admission import pending
-    from tools import async_delegation as delegation
-    from tools.process_registry import process_registry
+    from agent.subagents import background as delegation
+    from terminal_backends.process_registry import process_registry
 
     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
     event = pending('owned', 'refused-notification') if kind == 'async_delegation' else {

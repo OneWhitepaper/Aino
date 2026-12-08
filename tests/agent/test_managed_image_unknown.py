@@ -30,16 +30,20 @@ def image_agent(monkeypatch, tmp_path, rig):
     return agent
 
 
-def tool_response(call_id):
+def tool_response(call_id, *, image_url=None, content=""):
+    args = {"prompt": "a small orange cat"}
+    if image_url is not None:
+        args["image_url"] = str(image_url)
     call = SimpleNamespace(id=call_id, type="function", function=SimpleNamespace(
-        name="image_generate", arguments=json.dumps({"prompt": "a small orange cat"})))
+        name="image_generate", arguments=json.dumps(args)))
     return SimpleNamespace(choices=[SimpleNamespace(finish_reason="tool_calls", message=SimpleNamespace(
-        content="", tool_calls=[call], reasoning=None, reasoning_content=None))], model="test/model", usage=None)
+        content=content, tool_calls=[call], reasoning=None, reasoning_content=None))], model="test/model", usage=None)
 
 
 @pytest.mark.parametrize("managed_main,spill,outcome", [
     (False, False, "read"), (True, False, "read"), (False, True, "read"), (True, True, "read"),
-    (False, False, "empty_data"), (False, False, "empty_image"), (False, False, "save_error"),
+    (False, False, "empty_data"), (False, False, "empty_image"), (False, False, "bare_5xx"),
+    (False, False, "malformed_data"), (False, False, "invalid_base64"),
 ])
 def test_accepted_image_response_loss_stops_real_turn_and_keeps_tool_pair(
     image_rig, monkeypatch, tmp_path, managed_main, spill, outcome,
@@ -53,7 +57,10 @@ def test_accepted_image_response_loss_stops_real_turn_and_keeps_tool_pair(
         accepted.append(request)
         if outcome == "read":
             raise httpx.ReadError("upstream accepted but response was lost", request=request)
-        data = {"empty_data": [], "empty_image": [{}]}.get(
+        if outcome == "bare_5xx":
+            return httpx.Response(502, text="Bad Gateway")
+        data = {"empty_data": [], "empty_image": [{}], "malformed_data": {"bad": True},
+                "invalid_base64": [{"b64_json": "%%%"}]}.get(
             outcome, [{"b64_json": base64.b64encode(PNG).decode()}])
         return httpx.Response(200, json={"data": data})
 
@@ -63,10 +70,6 @@ def test_accepted_image_response_loss_stops_real_turn_and_keeps_tool_pair(
     monkeypatch.setattr("tools.image_generation_tool._get_plugin_provider", lambda *_a, **_k: provider)
     if spill:
         monkeypatch.setattr("agent.tool_executor.maybe_persist_tool_result", lambda **kwargs: "Result saved to fixture file")
-    if outcome == "save_error":
-        def fail_save(*args, **kwargs):
-            raise OSError("fixture cache write failed")
-        monkeypatch.setattr("plugins.image_gen._common.save_b64_image", fail_save)
     agent.client.chat.completions.create.side_effect = [tool_response("image-1"), tool_response("image-2"), _stop_response()]
     history = [{"role": "user", "content": "previous question"}, {"role": "assistant", "content": "previous answer"}]
     before = deepcopy(history)
@@ -88,6 +91,55 @@ def test_accepted_image_response_loss_stops_real_turn_and_keeps_tool_pair(
     rows = agent.persistence.messages.read_transcript(agent.session_id)
     assert rows[-3].role == "assistant" and rows[-3].tool_calls[0]["id"] == "image-1"
     assert rows[-2].role == "tool" and rows[-2].tool_call_id == "image-1"
+    assert rows[-1].display_metadata["error_surface"]["retryable"] is False
+
+
+@pytest.mark.parametrize("reason", ["managed_image_service_error", "managed_image_delivery_error"])
+def test_image_error_reports_the_failed_stage_without_replaying(image_rig, monkeypatch, tmp_path, reason):
+    agent = image_agent(monkeypatch, tmp_path, image_rig)
+    accepted = []
+
+    def serve(request):
+        accepted.append(request)
+        if reason == "managed_image_service_error":
+            return httpx.Response(500, headers={"x-request-id": "aino-test-image-500"},
+                                  json={"error": {"message": "upstream error: do request failed; image-secret"}})
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(PNG).decode()}]})
+
+    def fail_save(*args, **kwargs):
+        raise OSError("fixture private cache path")
+
+    monkeypatch.setattr("agent.process_bootstrap.build_keepalive_http_client", lambda *_a, **_k:
+                        httpx.Client(transport=httpx.MockTransport(serve)))
+    monkeypatch.setattr("plugins.image_gen._common.save_b64_image", fail_save)
+    provider = plugin()
+    monkeypatch.setattr("tools.image_generation_tool._get_plugin_provider", lambda *_a, **_k: provider)
+    source = tmp_path / "source.png"
+    source.write_bytes(PNG)
+
+    def narrate(**_kwargs):
+        # A streaming model delivered this same text before its tool call.
+        agent._current_streamed_assistant_text = "I'll edit the reference image."
+        return tool_response("image-1", image_url=source, content="I'll edit the reference image.")
+
+    agent.client.chat.completions.create.side_effect = narrate
+    with image_scope(image_rig.binding), patch.object(agent, "_save_trajectory"), patch.object(agent, "_cleanup_task_resources"):
+        result = agent.run_conversation("Edit the reference image")
+
+    assert len(accepted) == agent.client.chat.completions.create.call_count == 1
+    assert accepted[0].url.path == "/v1/images/edits"
+    assert result["failed"] and not result["completed"]
+    assert result["failure_reason"] == reason and result["failure_retryable"] is False
+    tool_row, = [row for row in result["messages"] if row["role"] == "tool"]
+    payload = json.loads(tool_row["content"])
+    assert payload["failure_reason"] == reason and payload["image"] is None
+    assert "image-secret" not in tool_row["content"] and "private cache path" not in tool_row["content"]
+    if reason == "managed_image_service_error":
+        assert payload["status_code"] == 500 and payload["request_id"] == "aino-test-image-500"
+        assert "HTTP 500" in result["error"] and "aino-test-image-500" in result["error"]
+    rows = agent.persistence.messages.read_transcript(agent.session_id)
+    assert rows[-1].content == result["error"]
+    assert rows[-1].display_metadata["error_surface"]["code"] == reason
     assert rows[-1].display_metadata["error_surface"]["retryable"] is False
 
 

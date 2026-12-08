@@ -962,7 +962,11 @@ describe('assistant-ui streaming renderer', () => {
       />
     )
 
-    fireEvent.click(container.querySelector('[data-tool-row] button')!)
+    const row = container.querySelector('[data-tool-row]')!
+
+    expect(row.textContent).toContain('No image received')
+    expect(row.textContent).not.toContain('Generated image')
+    fireEvent.click(row.querySelector('button')!)
 
     await waitFor(() => {
       expect(container.textContent).toContain('FAL rejected the prompt')

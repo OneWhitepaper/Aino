@@ -8,6 +8,14 @@ export const esErrorCodes: Partial<ThreadCopy['errorCodes']> = {
     title: 'Resultado de la solicitud sin confirmar',
     body: 'No se recibió la respuesta completa. La conversación y el contenido recibido se han guardado. La solicitud podría haberse ejecutado; Aino no la ha reenviado automáticamente. Comprueba las acciones realizadas antes de decidir si la envías de nuevo.'
   },
+  managed_image_service_error: {
+    title: 'El servicio de imágenes devolvió un error',
+    body: 'El servicio devolvió un error en lugar de una imagen. Tu conversación se ha guardado. Aino no volvió a enviar la solicitud. Si no sabes si se te cobró, revisa el consumo antes de volver a intentarlo.'
+  },
+  managed_image_delivery_error: {
+    title: 'No se pudo guardar la imagen en el dispositivo',
+    body: 'El servicio devolvió datos de imagen, pero Aino no pudo guardarlos. Comprueba el espacio disponible y los permisos de almacenamiento. Aino no solicitó otra imagen.'
+  },
   managed_billing_unavailable: {
     title: 'Estado del plan no disponible',
     body: 'Consulta la suscripción y su vencimiento en Mi cuenta. Cuando recuperes el acceso, vuelve a enviar el mensaje o elige un modelo disponible.'

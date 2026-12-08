@@ -57,6 +57,7 @@ function channelApp() {
   fs.writeFileSync(path.join(app, 'build/msix-extensions.xml'), '<Extensions />')
   fs.symlinkSync(path.resolve(desktop, '../../scripts'), path.join(root, 'scripts'), 'junction')
   fs.copyFileSync(path.join(desktop, 'scripts/before-build.mjs'), path.join(app, 'scripts/before-build.mjs'))
+  fs.copyFileSync(path.join(desktop, 'scripts/prepared-packaging.mjs'), path.join(app, 'scripts/prepared-packaging.mjs'))
   return app
 }
 

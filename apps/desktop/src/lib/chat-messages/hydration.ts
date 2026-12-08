@@ -3,7 +3,7 @@ import { skillInvocationText } from '@hermes/shared'
 import { formatRefValue } from '@/components/assistant-ui/directive-text'
 import { splitLeadingAttachmentRefs } from '@/components/assistant-ui/reference-kinds'
 import { extractImageRefs } from '@/lib/embedded-images'
-import { parseErrorSurface } from '@/lib/error-surface'
+import { isManagedTerminalOperation, parseErrorSurface } from '@/lib/error-surface'
 import { dedupeGeneratedImageEchoesInParts } from '@/lib/generated-images'
 import { isTodoToolName } from '@/lib/todos'
 import { parseTurnMetrics } from '@/lib/turn-metrics'
@@ -289,14 +289,13 @@ function failedTurnMessage(
   const body = content ?? ''
   const suffix = `\n\n${failure.error}`
 
-  const partial =
-    failure.errorSurface?.code !== 'managed_operation_unknown'
-      ? null
-      : body === failure.error
-        ? ''
-        : body.endsWith(suffix)
-          ? body.slice(0, -suffix.length)
-          : null
+  const partial = !isManagedTerminalOperation(failure.errorSurface?.code)
+    ? null
+    : body === failure.error
+      ? ''
+      : body.endsWith(suffix)
+        ? body.slice(0, -suffix.length)
+        : null
 
   return {
     id: `${message.timestamp || Date.now()}-${index}-failed-turn-error`,

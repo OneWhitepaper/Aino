@@ -52,7 +52,12 @@ function mustStoreMsix(value) {
 // The out-of-store MSIX publisher (ATS cert subject) — single source, shared
 // with the .appinstaller generator so the manifest and the App Installer can
 // never drift (see scripts/msix-shared.mjs).
-const { OUT_OF_STORE_PUBLISHER, channelBuildRequest, stageChannelManifest } = require('../../scripts/msix-shared.mjs')
+const {
+  OUT_OF_STORE_PUBLISHER,
+  channelBuildRequest,
+  sideloadAutoUpdateFeed,
+  stageChannelManifest
+} = require('../../scripts/msix-shared.mjs')
 const channelRequest = channelBuildRequest()
 
 /** @typedef {import("app-builder-lib").Configuration} Configuration */
@@ -66,8 +71,17 @@ if (!/^\d+\.\d+\.\d+$/.test(electronVersion)) {
   throw new Error(`invalid electron version ${electronVersion} in package.json`)
 }
 
-const macFeed = channelRequest ? null : feedContract.darwinFeed(channel === 'canary' || channel === 'light-canary' ? 'canary' : 'stable', light)
+const feedChannel = channel === 'canary' || channel === 'light-canary' ? 'canary' : 'stable'
+const macFeed = channelRequest ? null : feedContract.darwinFeed(feedChannel, light)
 const publicUrl = feedContract.feedBaseUrl(process.env.CLOUDFLARE_R2_PUBLIC_URL)
+const autoUpdateFeed = process.env._HERMES_WINDOWS_ZIP === '1' ? null : sideloadAutoUpdateFeed({
+  tag: process.env.HERMES_PAYLOAD_TAG,
+  store,
+  light,
+  channelRequest,
+  publicUrl,
+  variant: process.env.HERMES_DESKTOP_VARIANT || ''
+})
 
 /** @satisfies {Configuration} */
 module.exports = {
@@ -237,8 +251,27 @@ module.exports = {
     // The updaters' relaunch waiter is PowerShell run outside the package. The
     // sealed payload's snapshot omits scripts/, so it ships as a resource
     // (RELAUNCH_WAITER_SCRIPT in electron/updater/relaunch-waiter.ts).
-    extraResources: [{ from: 'scripts/update-relaunch-waiter.ps1', to: 'update-relaunch-waiter.ps1' }],
+    extraResources: [
+      { from: 'scripts/update-relaunch-waiter.ps1', to: 'update-relaunch-waiter.ps1' },
+      ...(autoUpdateFeed ? [{ from: 'build/Update.appinstaller', to: 'Update.appinstaller' }] : [])
+    ],
     ...windowsSigning()
+  },
+  // Opt-in through the explicit target; Windows continues to default to MSIX.
+  toolsets: { nsis: '1.2.1' },
+  nsis: {
+    oneClick: true,
+    perMachine: false,
+    allowElevation: false,
+    packElevateHelper: false,
+    deleteAppDataOnUninstall: false,
+    // Full downloads are verified by the updater. Do not trade solid compression
+    // for a differential blockmap we never use; NSIS must map the whole archive.
+    differentialPackage: false,
+    artifactName: 'AinoBundled-${version}-win-${arch}-nsis.${ext}',
+    // app-update.yml supplies the updater cache identity. Runtime metadata is
+    // authenticated by the custom Provider in this independent Windows scope.
+    publish: { provider: 'generic', url: `${publicUrl || 'https://cdn.petoi.cn'}/releases/win32/nsis/x64/stable/`, channel: 'stable' },
   },
   msix: {
     // A store build uses the Partner Center packaging identity (the Store

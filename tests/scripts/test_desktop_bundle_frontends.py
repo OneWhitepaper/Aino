@@ -28,15 +28,15 @@ def _compile(argv: list[str], **_kwargs) -> None:
         (out / "index.html").write_text(script, encoding="utf-8")
 
 
-@pytest.mark.parametrize("variant", ["bundled", "store"])
-def test_every_payload_bundle_plants_the_prebuilt_webapp(tmp_path, monkeypatch, variant):
+@pytest.mark.parametrize(("variant", "windows_nsis"), [("bundled", False), ("store", False), ("bundled", True)])
+def test_every_payload_bundle_plants_the_prebuilt_webapp(tmp_path, monkeypatch, variant, windows_nsis):
     from scripts.build.agent import plant_surfaces
     from scripts.bundles import desktop_inputs, desktop_prepare, native
 
     payload = tmp_path / "payload" / "hermes-agent"
-    request = SimpleNamespace(source=tmp_path / "checkout", target="host", channel_request=None,
+    request = SimpleNamespace(source=tmp_path / "checkout", target="win32-x64" if windows_nsis else "host", channel_request=None,
                               release_epoch=None, version="1.2.3", commit="c" * 40, tag=None,
-                              windows_zip=False, workspaces=list)
+                              windows_zip=False, windows_nsis=windows_nsis, workspaces=list)
     prepared = SimpleNamespace(request=request, validate=lambda: None, node=Path("node"), icon_python=Path("python"),
                                packager=tmp_path / "packager", native=tmp_path / "native",
                                native_toolchain="fixture", payload=tmp_path / "payload.prepared.json")
@@ -46,7 +46,13 @@ def test_every_payload_bundle_plants_the_prebuilt_webapp(tmp_path, monkeypatch, 
         plant_surfaces(payload, frontends)
         return 0
 
-    monkeypatch.setattr(desktop, "run", _compile)
+    calls = []
+
+    def compile_product(argv, **kwargs):
+        calls.append(argv)
+        _compile(argv, **kwargs)
+
+    monkeypatch.setattr(desktop, "run", compile_product)
     monkeypatch.setattr(desktop, "flavored_assets", lambda *_a: contextlib.nullcontext())
     monkeypatch.setattr(native, "finish_native", finish)
     monkeypatch.setattr(desktop_prepare, "require_source", lambda *_a: None)
@@ -60,6 +66,14 @@ def test_every_payload_bundle_plants_the_prebuilt_webapp(tmp_path, monkeypatch, 
     assert (payload / "apps/desktop/dist-webapp/index.html").read_text(encoding="utf-8") == "webapp.mjs"
     assert (payload / "hermes_cli/web_dist/index.html").read_text(encoding="utf-8") == "web.mjs"
     assert (payload / "hermes_cli/tui_dist/entry.js").read_text(encoding="utf-8") == "tui.mjs"
+    if windows_nsis:
+        builders = [argv for argv in calls if argv[1] == "scripts/run-electron-builder.mjs"]
+        assert len(builders) == 2
+        for argv in builders:
+            assert argv[argv.index("--win") + 1:argv.index("--win") + 3] == ["nsis", "--x64"]
+            assert not any("shortVersion" in arg for arg in argv)
+        stamp = next(argv for argv in calls if argv[1] == "scripts/write-build-stamp.mjs")
+        assert stamp[2:] == ["--windows-nsis"]
 
 
 def test_source_bundle_staging_plants_the_prebuilt_webapp(tmp_path, monkeypatch):

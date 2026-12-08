@@ -51,8 +51,8 @@ def test_a_lost_delivery_claim_hands_the_turn_back(monkeypatch, claim):
         return claim
 
     returned: list = []
-    monkeypatch.setattr("tools.async_delegation.claim_event_delivery", _claim)
-    monkeypatch.setattr("tools.async_delegation.return_completion_offer", lambda evt: returned.append(evt))
+    monkeypatch.setattr("agent.subagents.background.claim_event_delivery", _claim)
+    monkeypatch.setattr("agent.subagents.background.return_completion_offer", lambda evt: returned.append(evt))
     started = _no_turn(monkeypatch)
     session = _claimed_session()
 
@@ -70,7 +70,7 @@ def test_a_delegation_whose_notification_text_is_empty_hands_its_offer_back(monk
     The origin gate is satisfied on purpose: an unowned event already returns the offer on its
     drop path, so only an owned copy isolates the empty-render branch."""
     returned: list = []
-    monkeypatch.setattr("tools.async_delegation.return_completion_offer", lambda evt: returned.append(evt))
+    monkeypatch.setattr("agent.subagents.background.return_completion_offer", lambda evt: returned.append(evt))
     started = _no_turn(monkeypatch)
     evt = {**DELEGATION, "origin_ui_session_id": "sid"}
 
@@ -88,9 +88,9 @@ def test_a_delegation_whose_notification_text_is_empty_hands_its_offer_back(monk
 @pytest.fixture
 def notification_admission(tmp_path, monkeypatch):
     """Keep prompt admission, the profile store and event queue real; stop before model work."""
-    from tools import async_delegation as ad
-    from tools.process_registry import ProcessRegistry
-    from tools.process_registry_notifications import format_process_notification
+    from agent.subagents import background as ad
+    from terminal_backends.process_registry import ProcessRegistry
+    from agent.completion_notices.rendering import format_process_notification
 
     home = tmp_path / "profile"
     home.mkdir()
@@ -112,7 +112,7 @@ def notification_admission(tmp_path, monkeypatch):
     ad._reset_for_tests()
     with server._session_profile_runtime_scope(session):
         registry = ProcessRegistry()
-        monkeypatch.setattr("tools.process_registry.process_registry", registry)
+        monkeypatch.setattr("terminal_backends.process_registry.process_registry", registry)
         try:
             yield SimpleNamespace(sid=sid, session=session, registry=registry, ad=ad,
                                   fmt=format_process_notification, frames=frames, workers=workers)
@@ -203,10 +203,10 @@ def test_a_completion_batch_that_cannot_be_prepared_hands_the_turn_back(monkeypa
             raise value
         return value
 
-    monkeypatch.setattr("tools.async_delegation.claim_event_delivery", _claim)
-    monkeypatch.setattr("tools.async_delegation.release_event_delivery", lambda evt, c: released.append(c))
+    monkeypatch.setattr("agent.subagents.background.claim_event_delivery", _claim)
+    monkeypatch.setattr("agent.subagents.background.release_event_delivery", lambda evt, c: released.append(c))
     if fail_at == "render":
-        monkeypatch.setattr("tools.process_registry_notifications.ProcessNotificationBatch.render",
+        monkeypatch.setattr("agent.completion_notices.rendering.ProcessNotificationBatch.render",
                             lambda self, registry: (_ for _ in ()).throw(ValueError("bad payload")))
     started = _no_turn(monkeypatch)
     session = {"history_lock": threading.RLock(), "running": False, "history": []}
@@ -284,7 +284,7 @@ def test_the_poller_thread_survives_a_dispatch_that_raises(monkeypatch):
     mailbox; an exception out of one event's dispatch used to end the thread for good."""
     events: queue.Queue = queue.Queue()
     events.put({"type": "completion", "session_id": "proc_a"})
-    monkeypatch.setattr("tools.process_registry.process_registry",
+    monkeypatch.setattr("terminal_backends.process_registry.process_registry",
                         SimpleNamespace(completion_queue=events, restore_completions=lambda: 0))
     for name in ("_maybe_fire_tui_loop_tick", "_maybe_fire_tui_heartbeat_tick", "_notif_poll_kanban"):
         monkeypatch.setattr(server, name, lambda *a, **k: None)
@@ -313,15 +313,15 @@ def test_the_poller_thread_survives_a_dispatch_that_raises(monkeypatch):
 def test_live_poller_reoffers_an_orphan_after_wrong_owner_busy_and_failed_admission(tmp_path, monkeypatch):
     """A durable result survives an absent owner and a rejected turn, without duplicate admission."""
     from agent.secret_scope import is_multiplex_active, set_multiplex_active
-    from tools import async_delegation as ad
-    from tools.process_registry import process_registry
+    from agent.subagents import background as ad
+    from terminal_backends.process_registry import process_registry
 
     repo = str(Path(__file__).resolve().parents[2])
     home = tmp_path / "profile"
     home.mkdir()
     producer = r'''
 import os, time
-from tools import async_delegation as ad
+from agent.subagents import background as ad
 r = ad.dispatch_async_delegation(
     goal="recovery", context=None, toolsets=None, role="leaf", model="m",
     session_key="owner", parent_session_id="owner",

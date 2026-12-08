@@ -1,7 +1,7 @@
 import { atom } from 'nanostores'
 
 import { translateNow } from '@/i18n'
-import { isOutOfSyncRpcParams } from '@/lib/gateway-rpc'
+import { gatewayRefusalDetail, isOutOfSyncRpcParams } from '@/lib/gateway-rpc'
 import { triggerHaptic } from '@/lib/haptics'
 import { servedByHermesCloud } from '@/lib/hermes-cloud-host'
 import { isTimeoutError } from '@/lib/with-timeout'
@@ -555,9 +555,12 @@ export function readableError(
   const summary = plain ? summarizeErrorMessage(plain, fallback) : classified
   const detailIsOnlyStorageCode = /^storage_[a-z_]+$/i.test(detail.trim())
 
+  // A refused RPC's message is only its reason code; the gateway names what blocked it in data.detail.
+  const shownDetail = detail === summary.message ? gatewayRefusalDetail(error) || undefined : detail
+
   return {
     message: summary.message,
-    detail: detail === summary.message || detailIsOnlyStorageCode ? undefined : detail,
+    detail: detailIsOnlyStorageCode ? undefined : shownDetail,
     action: summary.action,
     category: summary.category
   }

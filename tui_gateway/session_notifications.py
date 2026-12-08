@@ -207,7 +207,7 @@ def _notif_unowned_event(sid: str, evt: dict, deferred) -> None:
             "Dropping unowned %s notification (origin=%r key=%r) instead of delivering to session %s",
             evt_type, origin, key, sid)
         if is_delegation:
-            from tools.async_delegation import return_completion_offer
+            from agent.subagents.background import return_completion_offer
             return_completion_offer(evt)
 
 
@@ -367,7 +367,7 @@ def _session_owns_live_wakeup_schedule(session: dict) -> bool:
 
 def _session_owns_pending_process_notification(session: dict) -> bool:
     """True while a background process this session started will still report back into it (``notify_on_complete``
-    or ``watch_patterns``): running, or its notice not yet routed (see ``tools.process_registry_awaiting``). The notice
+    or ``watch_patterns``): running, or its notice not yet routed (see ``agent.completion_notices.awaiting``). The notice
     reaches the model only through THIS session's notification poller, and closing the session kills the process
     (``agent_close``), so the reapers must keep it alive. Ownership is the set close() kills by — the agent's raw
     spawning task ids, which keep pre-compression ids after the session key rotates. Bounded by delivery: the session
@@ -376,8 +376,8 @@ def _session_owns_pending_process_notification(session: dict) -> bool:
         # After Stop no notification turn can start until the user's next prompt (``_notif_claim_turn``), so a
         # pending notice is no reason to keep the session: the user's prompt resumes it like any other.
         return False
-    from tools.process_registry import process_registry
-    from tools.process_registry_awaiting import awaits_notification
+    from terminal_backends.process_registry import process_registry
+    from agent.completion_notices.awaiting import awaits_notification
     return awaits_notification(process_registry, _session_process_owners(session))
 
 
@@ -629,6 +629,14 @@ def _notif_poll_kanban_scoped(sid: str, session: dict) -> None:
                       **({"display_metadata": {"notification_category": "diagnostic"}} if diagnostic else {}))
 
 
+def _notif_defer_event(evt, claim, put=None):
+    from agent.subagents.background import defer_completion_delivery
+    from terminal_backends.process_registry import process_registry
+    if claim:
+        defer_completion_delivery(evt['delegation_id'], claim)
+    (put or process_registry.completion_queue.put)(evt)
+
+
 def _background_notifications_off(session: dict) -> bool:
     """Whether the owning profile set ``display.background_process_notifications: off``. Same
     gate the messaging gateway applies to its process-event injection; only ``off`` matters
@@ -640,7 +648,7 @@ def _background_notifications_off(session: dict) -> bool:
 
 def _notif_defer_delivery(evt: dict, claim: str) -> bool:
     """Keep an unadmitted claim on its queued copy until its refund can reach the ledger."""
-    from tools.async_delegation import defer_completion_delivery
+    from agent.subagents.background import defer_completion_delivery
 
     evt["_tui_unadmitted_claim"] = claim
     try:
@@ -654,7 +662,7 @@ def _notif_defer_delivery(evt: dict, claim: str) -> bool:
 
 def _notif_dispatch_event(sid: str, session: dict, evt: dict, text: str) -> bool:
     """Run a claimed turn; False means admission refused and the caller must retain this copy."""
-    from tools.async_delegation import claim_event_delivery, complete_event_delivery, release_event_delivery
+    from agent.subagents.background import claim_event_delivery, complete_event_delivery, release_event_delivery
 
     turn_claim = session.get("_notif_turn_claim")
     # A failed refund must finish before claiming again, or we collide with our own old claim.
@@ -673,7 +681,7 @@ def _notif_dispatch_event(sid: str, session: dict, evt: dict, text: str) -> bool
         # Our copy is gone, so hand a delegation's offer back or this process's sweep skips the row
         # for the rest of its life (the holder's claim is unaffected; sweep SQL excludes live claims).
         if evt.get("type") == "async_delegation":
-            from tools.async_delegation import return_completion_offer
+            from agent.subagents.background import return_completion_offer
             return_completion_offer(evt)
         _notif_release_claim(session, turn_claim)
         return True
@@ -685,7 +693,7 @@ def _notif_dispatch_event(sid: str, session: dict, evt: dict, text: str) -> bool
         # Model-facing scaffolding: the process row on the status stack already says it is running,
         # so the wake never paints as a user bubble (Desktop, TUI and the transcript preview all
         # honour ``hidden``). Only what the agent says about the new output is visible.
-        from tools.process_registry_notifications import HEARTBEAT_DISPLAY_KIND
+        from agent.completion_notices.rendering import HEARTBEAT_DISPLAY_KIND
         kwargs = {"display_kind": HEARTBEAT_DISPLAY_KIND}
     from agent.notification_presentation import diagnostic_process_event
     if diagnostic_process_event(evt):
@@ -717,7 +725,7 @@ def _notif_handle_event(sid, session, evt, emitted, registry, fmt, deferred, com
     ``_session_owns_notification_event`` (the post-turn safety net), so lineage resolves once."""
     queue = registry.completion_queue
     evt_type, is_delegation = evt.get("type", "completion"), evt.get("type") == "async_delegation"
-    from tools.environments.sandbox_scope import event_visible
+    from terminal_backends.hosted_scope import event_visible
     if not event_visible(evt) or not owned and _notification_event_belongs_elsewhere(sid, session, evt):
         if deferred is not None:
             deferred.append(evt)
@@ -735,14 +743,14 @@ def _notif_handle_event(sid, session, evt, emitted, registry, fmt, deferred, com
         # Nothing will be delivered from this copy, so a delegation must hand its offer back for the
         # next sweep; holding it would strand the durable row while the offer claims a live copy.
         if is_delegation:
-            from tools.async_delegation import return_completion_offer
+            from agent.subagents.background import return_completion_offer
             return_completion_offer(evt)
         return True
     # Emit once per dedup key: a re-queued completion would otherwise re-emit every 0.5s while the session is busy,
     # while distinct watch_match events from one process must stay visible.
     dedup_key = _notification_event_dedup_key(evt)
     if dedup_key not in emitted:
-        from tools.process_registry_notifications import async_delegation_display_text, process_completion_display_text
+        from agent.completion_notices.rendering import async_delegation_display_text, process_completion_display_text
         display_text = (async_delegation_display_text(evt) if is_delegation
                         else process_completion_display_text([evt]) if evt_type == "completion" else text)
         from agent.notification_presentation import diagnostic_process_event
@@ -767,8 +775,8 @@ def _notif_handle_event(sid, session, evt, emitted, registry, fmt, deferred, com
 
 
 def _notif_dispatch_completions(sid, session, notifications, registry, deferred):
-    from tools.process_registry_notifications import PROCESS_COMPLETE_DISPLAY_KIND, ProcessNotificationBatch
-    from tools.async_delegation import claim_event_delivery, complete_event_delivery, release_event_delivery
+    from agent.completion_notices.rendering import PROCESS_COMPLETE_DISPLAY_KIND, ProcessNotificationBatch
+    from agent.subagents.background import claim_event_delivery, complete_event_delivery, release_event_delivery
 
     if not notifications:
         return
@@ -834,7 +842,7 @@ def _notif_handle_ready(sid, session, events, emitted, registry, fmt, deferred, 
             for remaining in events[index + 1:]:
                 hand_back(remaining)
             _notif_dispatch_completions(sid, session, completions, registry, deferred)
-            from tools.async_delegation import return_completion_offer
+            from agent.subagents.background import return_completion_offer
             return_completion_offer(event)
             raise
         if not routed:
@@ -859,11 +867,11 @@ def _notification_poller_scoped_loop(stop_event: threading.Event, sid: str, sess
     subscriptions and delivers terminal task events the same way (status.update + agent turn) — the delivery
     path tools/kanban_tools.py documents for platform="tui" rows (issue #59890).
     """
-    from tools import async_delegation
-    from tools.process_registry import process_registry
-    from tools.process_registry_awaiting import release as release_in_flight, take_ready
+    from agent.subagents import background as async_delegation
+    from terminal_backends.process_registry import process_registry
+    from agent.completion_notices.awaiting import release as release_in_flight, take_ready
     from tui_gateway import notification_park
-    from tools.process_registry_notifications import format_process_notification
+    from agent.completion_notices.rendering import format_process_notification
     process_registry.restore_completions()  # first consumer in a TUI process (#123265)
     queue = process_registry.completion_queue
     emitted = session.setdefault("_notification_emitted", set())
@@ -919,7 +927,7 @@ def _notification_poller_scoped_loop(stop_event: threading.Event, sid: str, sess
 
 def _async_delegation_display_metadata(evt: dict) -> dict:
     """Build display-only metadata before the completion event is formatted."""
-    from tools.process_registry_notifications import async_delegation_display_text
+    from agent.completion_notices.rendering import async_delegation_display_text
     raw_results = evt.get("results")
     results: list[dict] = [r for r in raw_results if isinstance(r, dict)] if isinstance(raw_results, list) else []
     task_count = len(results) or 1
@@ -940,7 +948,7 @@ def _wire_desktop_sinks() -> None:
     `terminal.close` (drops a tab without killing the process) route to the window owning the process; desktop-only
     tools pass the turn's ``HERMES_UI_SESSION_ID`` as ``sid``. `_emit` is thread-safe."""
     global _desktop_ui_wired
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry
 
     def _owner_sid(session) -> str:
         # session may be None (process already finished/pruned) — the tab can still linger and be closed.

@@ -34,6 +34,8 @@ export const ERROR_CODE_KEYS = [
   'managed_subscription_expired',
   'managed_model_access_denied',
   'managed_operation_unknown',
+  'managed_image_service_error',
+  'managed_image_delivery_error',
   'rate_limit',
   'upstream_rate_limit',
   'overloaded',
@@ -93,6 +95,14 @@ export const ERROR_CODE_KEYS = [
 ] as const
 
 export type ErrorCodeKey = (typeof ERROR_CODE_KEYS)[number]
+
+export function isManagedTerminalOperation(code: string | undefined): boolean {
+  return (
+    code === 'managed_operation_unknown' ||
+    code === 'managed_image_service_error' ||
+    code === 'managed_image_delivery_error'
+  )
+}
 
 export interface ErrorSurface {
   /** Version of the exact managed device credential used by the failed request. */
@@ -348,7 +358,6 @@ const SWITCH_PROVIDER_LAYERS: readonly ErrorSurfaceLayer[] = ['auth', 'billing',
 // an unchanged retry is known to reproduce it for the user (too long a
 // conversation, a blocked prompt, a chat another surface owns).
 const CODE_PLANS: Partial<Record<ErrorCodeKey, Partial<ErrorRecoveryPlan>>> = {
-  managed_operation_unknown: { retry: false, switchProvider: false },
   SESSION_NOT_OWNED: { retry: false, startNewSession: true },
   SESSION_OWNER_BUSY: { retry: true, startNewSession: false },
   SESSION_OWNER_UNCONFIRMED: { retry: false, startNewSession: false },
@@ -391,6 +400,10 @@ export function errorRecoveryPlan(surface: ErrorSurface | null | undefined): Err
 
   const key = errorCardKey(surface)
   const plan = { ...base, ...('code' in key ? CODE_PLANS[key.code] : undefined) }
+
+  if (isManagedTerminalOperation(surface?.code)) {
+    return { ...plan, retry: false, switchProvider: false }
+  }
 
   if (surface?.code === 'usage_window') {
     const limit = surface.usageLimit
@@ -488,7 +501,6 @@ export function providerSettingsUrl(surface?: ErrorSurface | null): string | und
 
 // One main action + at most one second option per code (Error System Overhaul).
 const CODE_ACTIONS: Partial<Record<ErrorCodeKey, ErrorCardActions>> = {
-  managed_operation_unknown: { primary: null },
   managed_billing_unavailable: { primary: 'choose_model' },
   managed_subscription_expired: { primary: 'choose_model' },
   managed_model_access_denied: { primary: 'choose_model' },
@@ -570,6 +582,10 @@ export function errorCardActions(surface: ErrorSurface | null | undefined): Erro
     return { primary: 'retry' }
   }
 
+  if (isManagedTerminalOperation(surface.code)) {
+    return { primary: null }
+  }
+
   // Fixing the credential changes the outcome, so Retry stays as the follow-up click.
   if (surface.layer === 'auth') {
     return {
@@ -639,7 +655,7 @@ export type ErrorCardSeverity = 'blocking' | 'degraded'
 const DEGRADED_ACTIONS: ReadonlySet<ErrorActionId> = new Set(['retry', 'retry_at_reset', 'continue'])
 
 export function errorCardSeverity(surface: ErrorSurface | null | undefined): ErrorCardSeverity {
-  if (surface?.code === 'free_tier_model_not_free' || surface?.code === 'managed_operation_unknown') {
+  if (surface?.code === 'free_tier_model_not_free' || isManagedTerminalOperation(surface?.code)) {
     return 'degraded'
   }
 

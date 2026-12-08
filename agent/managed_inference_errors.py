@@ -1,9 +1,13 @@
 """Recoverable managed failures without replaying a paid turn or tool effects."""
 
 from agent.auxiliary_billing_scope import ManagedCredential, managed_operation_dispatched
+from session_rules.turns import flatten_message_text
 
 _DEVICE_REJECTION_CODES = frozenset({
     'API_KEY_DISABLED', 'INVALID_API_KEY', 'USER_INACTIVE', 'DESKTOP_DEVICE_KEY_REVOKED',
+})
+MANAGED_TOOL_TERMINAL_REASONS = frozenset({
+    "managed_operation_unknown", "managed_image_service_error", "managed_image_delivery_error",
 })
 
 _CODES = {
@@ -32,6 +36,8 @@ _CODES = {
 }
 _MESSAGES = {
     "managed_operation_unknown": "The Aino request outcome is unknown. It may have executed. Your conversation is preserved; automatic retry is stopped.",
+    "managed_image_service_error": "The image service returned an error without a usable image. Aino did not resend the request.",
+    "managed_image_delivery_error": "The image service returned image data, but Aino could not save it locally. Aino did not request another image.",
     "managed_operation_conflict": "Aino rejected a changed request using an existing operation identity. Your conversation is preserved.",
     "managed_operation_invalid": "Aino rejected the request operation identity. Your conversation is preserved.",
     "managed_credential_expired": "Aino model authorization expired. Reconnect the platform model before sending again.",
@@ -170,16 +176,45 @@ def managed_failure_result(agent, error, messages, api_call_count):
             reason = "managed_operation_unknown"
     if reason is None:
         return None
+    result = _failure_result(agent, reason, messages, api_call_count,
+                             preserve_partial=reason == "managed_operation_unknown")
+    identity = _request_credential_identity(error)
+    if identity is not None:
+        result['managed_credential_version'] = identity[1]
+    return result
+
+
+def managed_tool_failure_result(agent, failure, messages, api_call_count, *, committed_text):
+    # Tools may use Aino billing independently of the turn's text credential.
+    result = _failure_result(agent, failure["failure_reason"], messages, api_call_count, preserve_partial=True)
+    already_saved = flatten_message_text(committed_text).strip()
+    if result.get("partial") and already_saved:
+        streamed = result["final_response"]
+        if streamed == already_saved:
+            result.pop("partial")
+        elif streamed.startswith(already_saved + "\n"):
+            result["final_response"] = streamed[len(already_saved):].lstrip()
+    if status := failure.get("status_code"):
+        result["error"] += f" HTTP {status}."
+    if request_id := failure.get("request_id"):
+        result["error"] += f" Request ID: {request_id}."
+    if not result.get("partial"):
+        result["final_response"] = result["error"]
+    return result
+
+
+def managed_failure_message(reason):
+    return _MESSAGES[reason]
+
+
+def _failure_result(agent, reason, messages, api_call_count, *, preserve_partial):
     message = _MESSAGES[reason]
     result = {"final_response": message, "error": message, "messages": messages,
               "api_calls": api_call_count, "failed": True, "completed": False,
               "failure_reason": reason, "failure_retryable": False}
-    if reason == "managed_operation_unknown":
+    if preserve_partial:
         from agent.agent_runtime_helpers import strip_think_blocks
         partial = strip_think_blocks(agent, getattr(agent, "_current_streamed_assistant_text", "") or "").strip()
         if partial:
             result.update(final_response=partial, partial=True)
-    identity = _request_credential_identity(error)
-    if identity is not None:
-        result['managed_credential_version'] = identity[1]
     return result

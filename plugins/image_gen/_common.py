@@ -207,7 +207,9 @@ def materialize_image(
     if b64:
         try:
             return str(save_b64_image(b64, prefix=prefix)), None
-        except Exception as exc:
+        except (TypeError, ValueError):
+            return None, fail(f"{label} returned malformed base64 image data", "empty_response")
+        except OSError as exc:
             return None, fail(f"Could not save image to cache: {exc}", "io_error")
     if url:
         return cache_url_best_effort(url, prefix=prefix, label=label, log=log, on_fail=on_url_fail), None

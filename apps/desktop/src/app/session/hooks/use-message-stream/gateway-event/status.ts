@@ -6,6 +6,7 @@ import { coerceGatewayText } from '@/lib/chat-runtime'
 import type { ErrorSurface } from '@/lib/error-surface'
 import { errorCardText } from '@/lib/error-surface-copy'
 import { isProviderSetupErrorCode, isProviderSetupErrorMessage } from '@/lib/provider-setup-errors'
+import { queryClient } from '@/lib/query-client'
 import { type AgentNoticePayload, clearAgentNotice, nativeNoticeInput, showAgentNotice } from '@/store/agent-notices'
 import { clearSettledClarifyRequest } from '@/store/clarify'
 import { reconcileSessionCompacting, setSessionCompacting, takeCompressDeferred } from '@/store/compaction'
@@ -235,15 +236,24 @@ function handleAgentNotification(ctx: GatewayEventContext): void {
   if (native) {
     dispatchNativeNotification(native)
   }
+
+  if (notice?.key?.startsWith('credits.')) {
+    void queryClient.invalidateQueries({ queryKey: ['billing', 'state'] })
+  }
 }
 
 function clearAgentNotification(ctx: GatewayEventContext): void {
   const { event, deps } = ctx
 
-  clearAgentNotice((event.payload as AgentNoticePayload | undefined)?.key, {
-    connectionId: event.connectionId ?? null,
-    profile: event.profile ?? deps.activeGatewayProfile
-  })
+  clearAgentNotice(
+    (event.payload as AgentNoticePayload | undefined)?.key,
+    {
+      connectionId: event.connectionId ?? null,
+      profile: event.profile ?? deps.activeGatewayProfile,
+      sessionId: event.session_id || null
+    },
+    (event.payload as AgentNoticePayload | undefined)?.scope
+  )
 }
 
 export function handleStatusEvent(ctx: GatewayEventContext): boolean {

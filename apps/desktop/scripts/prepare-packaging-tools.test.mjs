@@ -5,6 +5,9 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { afterEach, test } from 'vitest'
 import { markIconsToolsetCommonJS } from './prepare-packaging-tools.mjs'
+import * as preparation from './prepare-packaging-tools.mjs'
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 
 /** @type {string[]} */
 const roots = []
@@ -42,6 +45,28 @@ test('icons toolset is marked CommonJS so Node can run the bundled icon-tool.js'
   const after = spawnSync(process.execPath, [path.join(icons, 'icon-tool.js')], { encoding: 'utf8' })
   assert.equal(after.status, 0)
   assert.match(after.stdout, /commonjs ran/)
+})
+
+test('NSIS preparation copies the complete supplier bundle and its selected resources for offline consumption', async () => {
+  assert.equal(typeof preparation.prepareNsisTools, 'function')
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'prepared-nsis-'))
+  roots.push(out)
+  const supplierRoot = path.join(out, 'supplier')
+  fs.mkdirSync(path.join(supplierRoot, 'plugins/x86-unicode'), { recursive: true })
+  const entry = process.platform === 'win32' ? 'makensis.cmd' : 'makensis'
+  fs.writeFileSync(path.join(supplierRoot, entry), 'compiler fixture')
+  fs.writeFileSync(path.join(supplierRoot, 'plugins/x86-unicode/plugin.dll'), 'resource fixture')
+  const require = createRequire(import.meta.url)
+  const builder = path.dirname(require.resolve('app-builder-lib'))
+  const supplier = await import(pathToFileURL(path.join(builder, 'toolsets/nsis.js')).href)
+  const tools = await preparation.prepareNsisTools({ out,
+    selection: { url: `file://${supplierRoot}` }, resourcesDir: out }, supplier)
+  assert.equal(fs.readFileSync(path.join(tools.nsis, entry), 'utf8'), 'compiler fixture')
+  assert.equal(fs.readFileSync(path.join(tools.nsisResources, 'x86-unicode/plugin.dll'), 'utf8'), 'resource fixture')
+  fs.rmSync(supplierRoot, { recursive: true })
+  const copied = { url: `file://${tools.nsis}` }
+  assert.equal((await supplier.getMakeNsisPath(copied, out)).path, path.join(tools.nsis, entry))
+  assert.equal(await supplier.getNsisPluginsPath(copied, out), tools.nsisResources)
 })
 
 test('marking the icons toolset CommonJS is idempotent', () => {
