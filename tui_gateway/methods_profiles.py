@@ -4,6 +4,8 @@ server.py's globals (method_ctx.bind_module) and use them bare; module-level nam
 onto server.py, so they must not collide with its globals.
 """
 
+from __future__ import annotations
+
 import contextlib
 import logging
 import threading
